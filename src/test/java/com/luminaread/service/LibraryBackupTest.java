@@ -1,0 +1,151 @@
+package com.luminaread.service;
+
+import com.luminaread.model.Bookmark;
+import com.luminaread.model.Highlight;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LibraryBackupTest {
+    @TempDir Path home;
+
+    @Test void movesBooksAndTheirReadingDataToAnotherProfile() throws Exception {
+        var original = new LibraryStorageService(home.resolve("original"));
+        Path file = Files.writeString(home.resolve("novel.txt"), "Title: Novel\n\nThis is the novel.");
+        var book = original.importBookFile(file.toFile(), false);
+        String id = book.getId();
+        var bookmark = new Bookmark(id, "Novel", 0, "Chapter", 0, 12, "Bookmark", "novel");
+        var quote = new Highlight(id, "Novel", 0, "Chapter", "This is the novel.", "Note", null);
+        original.addBookmark(bookmark);
+        original.addHighlight(quote);
+        original.toggleFavorite(id);
+        original.getSettings().setFontSize(26);
+        book.setScrollOffset(35);
+        book.setTextOffset(5);
+        book.setProgressPercent(24);
+        original.saveProgress(book);
+
+        Path archive = home.resolve("library.zip");
+        assertEquals(new LibraryBackup.Summary(1, 1, 1, 1), new LibraryBackup(original).exportTo(archive, true));
+        Files.delete(file);
+
+        Path destination = home.resolve("destination");
+        var current = new LibraryStorageService(destination);
+        var oldFile = Files.writeString(home.resolve("old.txt"), "Book from the destination profile.");
+        current.importBookFile(oldFile.toFile(), false);
+        Path catalog = destination.resolve(".luminaread/library_state.bin");
+        byte[] oldLibrary = Files.readAllBytes(catalog);
+        var backup = new LibraryBackup(current);
+        var preview = backup.inspect(archive);
+        assertEquals(new LibraryBackup.Summary(1, 1, 1, 1), preview.summary());
+        backup.stageRestore(archive, preview);
+        assertArrayEquals(oldLibrary, Files.readAllBytes(catalog));
+        assertEquals("old", current.getAllBooks().get(0).getTitle());
+
+        var restarted = new LibraryStorageService(destination);
+        assertEquals(1, restarted.getAllBooks().size());
+        var restored = restarted.getAllBooks().get(0);
+        assertEquals(id, restored.getId());
+        assertEquals(35, restored.getScrollOffset());
+        assertEquals(5, restored.getTextOffset());
+        assertEquals(24, restored.getProgressPercent());
+        assertTrue(restored.isFavorite());
+        assertEquals(bookmark.getId(), restarted.getBookmarks(id).get(0).getId());
+        assertEquals(quote.getId(), restarted.getHighlights(id).get(0).getId());
+        assertEquals(26, restarted.getSettings().getFontSize());
+        assertTrue(Path.of(restored.getFilePath()).startsWith(restarted.getBooksDir()));
+        assertTrue(restarted.loadBookContent(restored).getChapters().get(0).getPlainText().contains("This is the novel."));
+        assertArrayEquals(oldLibrary, Files.readAllBytes(destination.resolve(".luminaread/library-before-restore.bin")));
+        assertTrue(Files.exists(oldFile));
+    }
+
+    @Test void restoringOlderCopyBeatsStaleCheckpointsAndRetainsTheKnownLocalFile() throws Exception {
+        var library = new LibraryStorageService(home);
+        var file = Files.writeString(home.resolve("book.txt"), "Book");
+        var book = library.importBookFile(file.toFile(), false);
+        var backup = new LibraryBackup(library);
+        var archive = home.resolve("metadata.zip");
+        book.setTextOffset(20);
+        library.saveProgress(book);
+        backup.exportTo(archive, false);
+        book.setTextOffset(70);
+        library.saveProgress(book);
+        library.flushProgress();
+
+        var preview = backup.inspect(archive);
+        assertEquals(0, preview.summary().files());
+        backup.stageRestore(archive, preview);
+        assertEquals(70, book.getTextOffset());
+
+        var restored = new LibraryStorageService(home);
+        var entry = restored.getAllBooks().get(0);
+        assertEquals(20, entry.getTextOffset());
+        assertEquals(file, Path.of(entry.getFilePath()));
+        entry.setTextOffset(25);
+        restored.saveProgress(entry);
+        restored.flushProgress();
+        assertEquals(25, new LibraryStorageService(home).getAllBooks().get(0).getTextOffset());
+    }
+
+    @Test void metadataOnlyCopyUsesRelocationForFilesMissingInTheNewProfile() throws Exception {
+        var library = new LibraryStorageService(home.resolve("source"));
+        var file = Files.writeString(home.resolve("book.txt"), "Book");
+        var book = library.importBookFile(file.toFile(), false);
+        var archive = home.resolve("metadata.zip");
+        new LibraryBackup(library).exportTo(archive, false);
+
+        Path target = home.resolve("target");
+        var backup = new LibraryBackup(new LibraryStorageService(target));
+        backup.stageRestore(archive, backup.inspect(archive));
+        var restored = new LibraryStorageService(target);
+        var entry = restored.getAllBooks().get(0);
+        assertEquals(book.getId(), entry.getId());
+        assertThrows(BookFileMissingException.class, () -> restored.loadBookContent(entry));
+        restored.relocateBook(entry, file);
+        assertEquals(file.toRealPath(), Path.of(entry.getFilePath()));
+    }
+
+    @Test void mismatchedPreviewAndInvalidArchiveDoNotStageAReplacement() throws Exception {
+        var library = new LibraryStorageService(home);
+        var file = Files.writeString(home.resolve("book.txt"), "Book");
+        var book = library.importBookFile(file.toFile(), false);
+        var backup = new LibraryBackup(library);
+        var archive = home.resolve("first.zip");
+        backup.exportTo(archive, false);
+        var preview = backup.inspect(archive);
+        assertThrows(IOException.class, () -> backup.exportTo(archive, true));
+        assertEquals(preview, backup.inspect(archive));
+
+        book.setTextOffset(5);
+        var different = home.resolve("second.zip");
+        backup.exportTo(different, false);
+        assertThrows(IOException.class, () -> backup.stageRestore(different, preview));
+        Path damaged = Files.writeString(home.resolve("broken.zip"), "This is not a backup.");
+        assertThrows(IOException.class, () -> backup.inspect(damaged));
+        assertFalse(Files.exists(home.resolve(".luminaread/library-restore.bin")));
+        assertEquals(book.getId(), new LibraryStorageService(home).getAllBooks().get(0).getId());
+    }
+
+    @Test void aBlockedRestoreLeavesTheCurrentCatalogReadable() throws Exception {
+        var library = new LibraryStorageService(home);
+        library.importBookFile(Files.writeString(home.resolve("book.txt"), "Book").toFile(), false);
+        var backup = new LibraryBackup(library);
+        var archive = home.resolve("metadata.zip");
+        backup.exportTo(archive, false);
+        var catalog = home.resolve(".luminaread/library_state.bin");
+        byte[] original = Files.readAllBytes(catalog);
+        Path blocked = Files.createDirectory(home.resolve(".luminaread/library-before-restore.bin"));
+        Files.createFile(blocked.resolve("keep"));
+        backup.stageRestore(archive, backup.inspect(archive));
+        var reopened = new LibraryStorageService(home);
+        assertTrue(reopened.hasRestoreFailure());
+        assertEquals(1, reopened.getAllBooks().size());
+        assertArrayEquals(original, Files.readAllBytes(catalog));
+        assertTrue(Files.exists(home.resolve(".luminaread/library-restore.bin")));
+    }
+}

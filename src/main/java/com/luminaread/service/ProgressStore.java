@@ -139,7 +139,7 @@ final class ProgressStore {
         }
     }
 
-    private static boolean validId(String id) {
+    static boolean validId(String id) {
         return id != null && BOOK_ID.matcher(id).matches();
     }
 

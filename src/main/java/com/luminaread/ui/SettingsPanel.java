@@ -42,6 +42,7 @@ public class SettingsPanel extends JPanel {
     private final JScrollPane mainScroll;
     private final JPanel themeButtonsGrid;
     private final DownloadsSection downloads;
+    private final BackupSection backups;
     private final YandexAuthService yandex = YandexAuthService.getInstance();
     private final JLabel accountLabel = new JLabel();
     private final Runnable authListener = () -> SwingUtilities.invokeLater(this::updateAccountLabel);
@@ -68,6 +69,7 @@ public class SettingsPanel extends JPanel {
         this.onThemeChangedGlobal = onThemeChangedGlobal;
         this.onSettingsUpdated = onSettingsUpdated;
         this.downloads = new DownloadsSection(catalogService, storageService, onOpenDownloadedBook);
+        this.backups = new BackupSection(storageService);
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));
@@ -102,6 +104,10 @@ public class SettingsPanel extends JPanel {
 
         downloads.applyTheme(currentTheme);
         mainContainer.add(downloads);
+        mainContainer.add(Box.createVerticalStrut(16));
+
+        backups.applyTheme(currentTheme);
+        mainContainer.add(backups);
         mainContainer.add(Box.createVerticalStrut(16));
 
         JPanel themeSection = createSectionCard("Тема оформления и защита зрения");

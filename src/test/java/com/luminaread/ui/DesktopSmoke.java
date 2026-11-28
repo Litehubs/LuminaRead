@@ -124,6 +124,7 @@ public final class DesktopSmoke {
                         && find(reader, JEditorPane.class).getText().contains("Smoke paragraph")
                         && book.getCurrentPageInChapter() == 1;
             }, "resume reading from relocated file");
+            verifyBackupDialog(windows[0], profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
             var reopened = new LibraryStorageService();
@@ -138,6 +139,33 @@ public final class DesktopSmoke {
                 for (Window window : Window.getWindows()) window.dispose();
             });
         }
+    }
+
+    private static void verifyBackupDialog(MainWindow window, Path profile) throws Exception {
+        onEdt(() -> {
+            button(find(window, ReaderPanel.class), "< Полка").doClick();
+            button(window, "Настройки и Загрузки").doClick();
+        });
+        var section = find(window, BackupSection.class);
+        Path archive = profile.resolve("desktop-check.zip");
+        SwingUtilities.invokeLater(() -> button(section, "Создать копию").doClick());
+        await(() -> dialog("Куда сохранить резервную копию") != null, "choose a backup destination");
+        onEdt(() -> approveFile("Куда сохранить резервную копию", archive));
+        await(() -> Files.isRegularFile(archive) && button(section, "Восстановить из архива").isEnabled(),
+                "save a backup");
+        SwingUtilities.invokeLater(() -> button(section, "Восстановить из архива").doClick());
+        await(() -> dialog("Выберите резервную копию LuminaRead") != null, "choose a backup to restore");
+        onEdt(() -> approveFile("Выберите резервную копию LuminaRead", archive));
+        await(() -> dialog("Восстановление библиотеки") != null, "preview restoration");
+        onEdt(() -> button(dialog("Восстановление библиотеки"), "Отмена").doClick());
+        await(() -> dialog("Восстановление библиотеки") == null, "cancel restoration");
+        require(!Files.exists(profile.resolve(".luminaread/library-restore.bin")), "Cancel staged a restore");
+    }
+
+    private static void approveFile(String title, Path file) {
+        var chooser = find(dialog(title), JFileChooser.class);
+        chooser.setSelectedFile(file.toFile());
+        chooser.approveSelection();
     }
 
     private static Path book(Path dir, String name) throws Exception {
