@@ -44,6 +44,7 @@ import java.util.List;
 public class MainWindow extends JFrame {
     private final MangaPanel mangaPanel;
     private final RanobePanel ranobePanel;
+    private static final String VIEW_CONTINUE = "CONTINUE";
     private static final String VIEW_LIBRARY = "LIBRARY";
     private static final String VIEW_READER = "READER";
     private static final String VIEW_CATALOG = "CATALOG";
@@ -52,7 +53,7 @@ public class MainWindow extends JFrame {
     private static final String VIEW_STATS = "STATS";
     private static final String VIEW_SETTINGS = "SETTINGS";
 
-    private static final List<String> VIEWS = List.of(VIEW_LIBRARY, VIEW_READER, VIEW_CATALOG, VIEW_RANOBE,
+    private static final List<String> VIEWS = List.of(VIEW_CONTINUE, VIEW_LIBRARY, VIEW_READER, VIEW_CATALOG, VIEW_RANOBE,
             VIEW_MANGA, VIEW_STATS, VIEW_SETTINGS);
 
     private final LibraryStorageService storageService;
@@ -62,6 +63,7 @@ public class MainWindow extends JFrame {
     private final JPanel contentCardsPanel = new JPanel(viewCards);
 
     private final LibraryPanel libraryPanel;
+    private final ContinueReadingPanel continuePanel;
     private final ReaderPanel readerPanel;
     private final OnlineCatalogPanel onlineCatalogPanel;
     private final StatsAndNotesPanel statsAndNotesPanel;
@@ -149,7 +151,16 @@ public class MainWindow extends JFrame {
             sidebarPanel.repaint();
         }, new RanobeService(), false);
 
+        continuePanel = new ContinueReadingPanel(id -> openSavedPosition(id, null), id -> {
+            switchView(VIEW_MANGA, false);
+            mangaPanel.resumeReading(id);
+        }, id -> {
+            switchView(VIEW_RANOBE, false);
+            ranobePanel.resumeReading(id);
+        });
+
         contentCardsPanel.add(libraryPanel, VIEW_LIBRARY);
+        contentCardsPanel.add(continuePanel, VIEW_CONTINUE);
         contentCardsPanel.add(readerPanel, VIEW_READER);
         contentCardsPanel.add(onlineCatalogPanel, VIEW_CATALOG);
         contentCardsPanel.add(ranobePanel, VIEW_RANOBE);
@@ -253,6 +264,8 @@ public class MainWindow extends JFrame {
         sidebarPanel.add(brandTitle);
         sidebarPanel.add(Box.createVerticalStrut(24));
 
+        addNavButton("Продолжить чтение", VIEW_CONTINUE);
+        sidebarPanel.add(Box.createVerticalStrut(8));
         addNavButton("Моя библиотека", VIEW_LIBRARY);
         sidebarPanel.add(Box.createVerticalStrut(8));
         addNavButton("Чтение книги", VIEW_READER);
@@ -293,19 +306,23 @@ public class MainWindow extends JFrame {
     }
 
     public void switchView(String viewKey) {
+        switchView(viewKey, true);
+    }
+
+    private void switchView(String viewKey, boolean loadCatalog) {
         if (viewKey == null) return;
         int index = VIEWS.indexOf(viewKey);
         if (index < 0) return;
         if (viewKey.equals(currentView)) {
-            showView(viewKey);
+            showView(viewKey, loadCatalog);
             return;
         }
         var effect = VIEW_READER.equals(viewKey) ? MotionSurface.Effect.OPEN
                 : VIEW_READER.equals(currentView) ? MotionSurface.Effect.CLOSE : MotionSurface.Effect.SLIDE;
-        workspace.change(effect, Integer.compare(index, VIEWS.indexOf(currentView)), () -> showView(viewKey));
+        workspace.change(effect, Integer.compare(index, VIEWS.indexOf(currentView)), () -> showView(viewKey, loadCatalog));
     }
 
-    private void showView(String viewKey) {
+    private void showView(String viewKey, boolean loadCatalog) {
         if (VIEW_MANGA.equals(currentView) && !VIEW_MANGA.equals(viewKey)) {
             mangaPanel.stopAutoScroll();
             mangaPanel.cancelViewTransition();
@@ -318,15 +335,17 @@ public class MainWindow extends JFrame {
         if (!VIEW_READER.equals(viewKey)) {
             readerPanel.stopActiveFeatures();
         }
-        if (VIEW_LIBRARY.equals(viewKey)) {
+        if (VIEW_CONTINUE.equals(viewKey)) {
+            continuePanel.refresh(storageService.getAllBooks(), mangaPanel.recentReading(), ranobePanel.recentReading());
+        } else if (VIEW_LIBRARY.equals(viewKey)) {
             libraryPanel.refreshBooksGrid();
         } else if (VIEW_STATS.equals(viewKey)) {
             statsAndNotesPanel.refreshData();
         } else if (VIEW_SETTINGS.equals(viewKey)) {
             settingsPanel.refreshDownloadsSection();
-        } else if (VIEW_MANGA.equals(viewKey)) {
+        } else if (loadCatalog && VIEW_MANGA.equals(viewKey)) {
             mangaPanel.openCatalog();
-        } else if (VIEW_RANOBE.equals(viewKey)) {
+        } else if (loadCatalog && VIEW_RANOBE.equals(viewKey)) {
             ranobePanel.openCatalog();
         }
         sidebarPanel.setVisible(!VIEW_READER.equals(viewKey));
@@ -342,6 +361,7 @@ public class MainWindow extends JFrame {
         pendingFocusView = null;
         if (VIEW_READER.equals(view)) readerPanel.focusText();
         else if (VIEW_LIBRARY.equals(view)) libraryPanel.focusBook(lastOpenedBook);
+        else if (VIEW_CONTINUE.equals(view)) continuePanel.focusFirst();
     }
 
     public void openBookInReader(Book book) {
@@ -523,6 +543,7 @@ public class MainWindow extends JFrame {
                 BorderFactory.createEmptyBorder(20, 16, 20, 16)
         ));
         libraryPanel.applyTheme(theme);
+        continuePanel.applyTheme(theme);
         readerPanel.applyTheme(theme);
         onlineCatalogPanel.applyTheme(theme);
         statsAndNotesPanel.applyTheme(theme);
