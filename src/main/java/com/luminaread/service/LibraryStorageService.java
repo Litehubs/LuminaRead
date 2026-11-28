@@ -38,7 +38,7 @@ import java.util.Set;
 import java.util.stream.Collectors;
 
 public class LibraryStorageService {
-    private static final long MAX_STATE_BYTES = 256L * 1024 * 1024;
+    static final long MAX_STATE_BYTES = 256L * 1024 * 1024;
     private static final long MAX_COVER_BYTES = 64L * 1024 * 1024;
     private static final int MAX_STATE_ENTRIES = 1_000_000;
     private static final Set<Class<?>> STATE_CLASSES = Set.of(
@@ -63,7 +63,7 @@ public class LibraryStorageService {
     }
 
 
-    private static class PersistentState implements Serializable {
+    static class PersistentState implements Serializable {
         private static final long serialVersionUID = 1L;
         List<Book> books = new ArrayList<>();
         List<Bookmark> bookmarks = new ArrayList<>();
@@ -71,17 +71,20 @@ public class LibraryStorageService {
         ReaderSettings settings = new ReaderSettings();
         // False for older serialized files, whose settings.json must still be imported.
         boolean settingsEmbeddedAuthoritative;
+        String progressGeneration;
     }
 
     private final Path dataDir;
     private final Path booksDir;
     private final Path stateFile;
+    private final Path pendingRestore;
     private final long stateLimit;
     private final BookCopies copies;
     private final SettingsJsonRepository settingsJsonRepository = new SettingsJsonRepository();
     private final ProgressStore progress;
     private final Set<String> bookIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private PersistentState state;
+    private IOException restoreFailure;
     private volatile Shelf shelf;
     private final java.util.concurrent.Executor writer = new java.util.concurrent.ThreadPoolExecutor(
             0, 1, 2, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), task -> {
@@ -147,10 +150,17 @@ public class LibraryStorageService {
         this.dataDir = home.resolve(".luminaread");
         this.booksDir = home.resolve("LuminaRead_Books");
         this.stateFile = dataDir.resolve("library_state.bin");
-        this.progress = new ProgressStore(dataDir.resolve("progress"));
+        this.pendingRestore = dataDir.resolve("library-restore.bin");
         this.copies = new BookCopies(booksDir);
         initDirectories();
-        loadState();
+        this.state = applyPendingRestore();
+        if (state == null) loadState();
+        var generation = state.progressGeneration;
+        if (generation != null && !ProgressStore.validId(generation)) {
+            throw new IllegalStateException("Некорректный каталог прогресса в профиле.");
+        }
+        this.progress = new ProgressStore(dataDir.resolve(generation == null ? "progress" : "progress-" + generation));
+        restoreProgress();
         publishShelf();
     }
 
@@ -177,7 +187,6 @@ public class LibraryStorageService {
                     if (!this.state.settingsEmbeddedAuthoritative && Files.exists(jsonSettingsFile)) {
                         loadLegacySettings(jsonSettingsFile);
                     }
-                    restoreProgress();
                     return;
                 }
                 throw new IOException("Неизвестный формат библиотеки");
@@ -186,7 +195,6 @@ public class LibraryStorageService {
                         + ". Файл сохранён без изменений.", ex);
             }
         }
-        bookIds.clear();
         this.state = new PersistentState();
         Path jsonSettingsFile = dataDir.resolve("settings.json");
         if (Files.exists(jsonSettingsFile)) {
@@ -195,8 +203,21 @@ public class LibraryStorageService {
     }
 
     private Object readState() throws IOException, ClassNotFoundException {
-        try (var file = Files.newByteChannel(stateFile)) {
-            if (file.size() > stateLimit) throw new IOException("Файл библиотеки слишком большой");
+        return readState(stateFile, stateLimit);
+    }
+
+    static PersistentState readBackupState(Path path) throws IOException {
+        try {
+            if (readState(path, MAX_STATE_BYTES) instanceof PersistentState catalog) return catalog;
+        } catch (ClassNotFoundException ex) {
+            throw new IOException("Неизвестная версия библиотеки.", ex);
+        }
+        throw new IOException("Неизвестный формат библиотеки.");
+    }
+
+    private static Object readState(Path path, long limit) throws IOException, ClassNotFoundException {
+        try (var file = Files.newByteChannel(path)) {
+            if (file.size() > limit) throw new IOException("Файл библиотеки слишком большой");
             try (var input = new ObjectInputStream(new BufferedInputStream(Channels.newInputStream(file), 32768))) {
                 ObjectInputFilter filter = LibraryStorageService::filterState;
                 ObjectInputFilter existing = input.getObjectInputFilter();
@@ -204,6 +225,61 @@ public class LibraryStorageService {
                 return input.readObject();
             }
         }
+    }
+
+    synchronized LibraryBackup.Snapshot snapshot(Path catalog) throws IOException {
+        LibraryBackup.validate(state);
+        writeState(catalog, state);
+        var books = state.books.stream().map(book -> new LibraryBackup.Source(book.getId(), book.getFilePath())).toList();
+        return new LibraryBackup.Snapshot(books, state.bookmarks.size(), state.highlights.size());
+    }
+
+    synchronized void stageRestore(PersistentState restored) throws IOException {
+        if (Files.exists(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Восстановление уже запланировано. Перезапустите LuminaRead.");
+        }
+        restored.settingsEmbeddedAuthoritative = true;
+        restored.progressGeneration = java.util.UUID.randomUUID().toString();
+        writeState(pendingRestore, restored);
+    }
+
+    Path profileDirectory() {
+        return dataDir;
+    }
+
+    public boolean hasRestoreFailure() {
+        return restoreFailure != null;
+    }
+
+    private PersistentState applyPendingRestore() {
+        if (!Files.isRegularFile(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+        try {
+            var restored = readBackupState(pendingRestore);
+            LibraryBackup.validate(restored);
+            if (!ProgressStore.validId(restored.progressGeneration)) {
+                throw new IOException("Не найден новый каталог прогресса.");
+            }
+            Path previous = dataDir.resolve("library-before-restore.bin");
+            if (Files.exists(stateFile)) {
+                AtomicFile.write(previous, stateLimit, out -> Files.copy(stateFile, out));
+            }
+            Files.move(pendingRestore, stateFile, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return restored;
+        } catch (IOException ex) {
+            restoreFailure = ex;
+            java.util.logging.Logger.getLogger(LibraryStorageService.class.getName())
+                    .log(java.util.logging.Level.WARNING, "Не удалось применить восстановление библиотеки.", ex);
+            return null;
+        }
+    }
+
+    private void writeState(Path target, PersistentState catalog) throws IOException {
+        AtomicFile.write(target, stateLimit, output -> {
+            ObjectOutputStream stream = new ObjectOutputStream(new BufferedOutputStream(output, 32768));
+            stream.writeObject(catalog);
+            stream.flush();
+        });
     }
 
     private void loadLegacySettings(Path settingsFile) {
@@ -240,11 +316,7 @@ public class LibraryStorageService {
         boolean saved = false;
         state.settingsEmbeddedAuthoritative = true;
         try {
-            AtomicFile.write(stateFile, stateLimit, output -> {
-                ObjectOutputStream oos = new ObjectOutputStream(new BufferedOutputStream(output, 32768));
-                oos.writeObject(state);
-                oos.flush();
-            });
+            writeState(stateFile, state);
             saved = true;
         } catch (IOException ex) {
             throw new UncheckedIOException("Не удалось сохранить библиотеку: " + stateFile, ex);
