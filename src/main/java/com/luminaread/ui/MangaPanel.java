@@ -74,7 +74,8 @@ public class MangaPanel extends JPanel {
     private final JButton authBtn = new JButton("🟡 Войти через Яндекс ID");
 
     private MangaItem currentManga;
-    private final JLabel detailTitle = new JLabel();
+    private long resumeVersion;
+    private final JLabel detailTitle = ModernUiFactory.plainTextLabel("");
     private final JLabel detailBadges = new JLabel();
     private final JTextArea detailDesc = new JTextArea();
     private final JLabel detailCover = new JLabel();
@@ -155,6 +156,7 @@ public class MangaPanel extends JPanel {
     }
 
     void cancelViewTransition() {
+        resumeVersion++;
         mainContainer.cancelTransition();
     }
 
@@ -275,6 +277,7 @@ public class MangaPanel extends JPanel {
             cancelDetailRequests();
             currentLoadToken.incrementAndGet();
             mainContainer.showCard("EXPLORE", this::showSidebar);
+            openCatalog();
         });
 
         favToggleBtn.setFocusPainted(false);
@@ -732,8 +735,29 @@ public class MangaPanel extends JPanel {
                 }, () -> showMangaDetails(item), removeLabel, remove);
     }
 
+    List<ContinueReadingPanel.Entry> recentReading() {
+        var recent = new ArrayList<>(historyManga.values());
+        Collections.reverse(recent);
+        return recent.stream().filter(item -> !lastReadChapterMap.getOrDefault(item.id, "").isBlank())
+                .limit(ContinueReadingPanel.LIMIT)
+                .map(item -> new ContinueReadingPanel.Entry(item.id, item.rusTitle.isBlank() ? item.title : item.rusTitle,
+                        lastReadChapterMap.get(item.id) + " · " + item.source))
+                .toList();
+    }
+
+    void resumeReading(String id) {
+        MangaItem item = historyManga.get(id);
+        ChapterProgress progress = ChapterProgress.read(id, lastReadChapterMap, readerPrefs);
+        if (item != null && progress != null) showMangaDetails(item, progress);
+    }
+
     private void showMangaDetails(MangaItem item) {
+        showMangaDetails(item, null);
+    }
+
+    private void showMangaDetails(MangaItem item, ChapterProgress resume) {
         if (disposed) return;
+        long version = resumeVersion;
         cancelDetailRequests();
         currentLoadToken.incrementAndGet();
         chapterLoading = false;
@@ -771,8 +795,18 @@ public class MangaPanel extends JPanel {
 
         detailChaptersRequest.start(() -> List.copyOf(mangaService.fetchChapters(item)), loaded -> {
             chapters.setChapters(loaded);
+            boolean resumeActive = resume != null && version == resumeVersion;
+            int target = resumeActive ? chapters.selectSavedChapter(resume) : -1;
             buildLanguageSelector();
             chapterStatus.setText(loaded.isEmpty() ? "Главы не найдены" : " ");
+            if (resumeActive) {
+                if (target < 0) chapterStatus.setText("Сохранённую главу не удалось определить. Выберите главу из списка.");
+                else {
+                    chapterJList.setSelectedIndex(target);
+                    chapterJList.ensureIndexIsVisible(target);
+                    openChapterAtIndex(target);
+                }
+            }
         }, error -> showChapterListError("мангу", error));
 
         if (item.source != null && (item.source.startsWith("MangaLib") || item.source.startsWith("Remanga"))) {
@@ -837,7 +871,9 @@ public class MangaPanel extends JPanel {
             chapterLoading = false;
             currentPages = loaded == null ? Collections.emptyList() : loaded;
             if (currentManga != null && !currentPages.isEmpty()) {
-                lastReadChapterMap.put(currentManga.id, "Гл. " + ch.number);
+                historyManga.remove(currentManga.id);
+                historyManga.put(currentManga.id, currentManga);
+                ChapterProgress.remember(currentManga.id, ch.id, ch.number, lastReadChapterMap, readerPrefs);
                 savePreferences();
             }
             currentPageIndex = targetInitialPage == -1 ? Math.max(0, currentPages.size() - 1) : 0;
@@ -876,7 +912,7 @@ public class MangaPanel extends JPanel {
                 languageCombo.addItem("ru".equals(language) ? "🇷🇺 Русский" : "🇬🇧 English");
             }
             if (languageCombo.getItemCount() > 0) {
-                languageCombo.setSelectedIndex(0);
+                languageCombo.setSelectedIndex(chapters.languages().indexOf(chapters.language()));
                 languageCombo.setEnabled(true);
             } else {
                 languageCombo.setEnabled(false);

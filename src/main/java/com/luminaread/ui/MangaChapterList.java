@@ -4,6 +4,7 @@ import com.luminaread.model.manga.MangaChapter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /** Keeps chapter order and language selection separate from Swing controls. */
 final class MangaChapterList {
@@ -41,7 +42,16 @@ final class MangaChapterList {
     void toggleOrder() { ascending = !ascending; refresh(); }
     boolean isAscending() { return ascending; }
     List<String> languages() { return languages; }
+    String language() { return language; }
     List<MangaChapter> visible() { return visible; }
+
+    int selectSavedChapter(ChapterProgress progress) {
+        var chapter = progress.find(all, entry -> entry.id, entry -> entry.number);
+        if (chapter == null) return -1;
+        String chapterLanguage = chapter.language.toLowerCase(Locale.ROOT);
+        if (languages.contains(chapterLanguage)) selectLanguage(chapterLanguage);
+        return visible.indexOf(chapter);
+    }
 
     private void refresh() {
         List<MangaChapter> filtered = new ArrayList<>();

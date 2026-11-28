@@ -70,7 +70,8 @@ public class RanobePanel extends JPanel {
     private final JButton authBtn = new JButton("🟡 Войти через Яндекс ID");
 
     private RanobeItem currentRanobe;
-    private final JLabel detailTitle = new JLabel();
+    private long resumeVersion;
+    private final JLabel detailTitle = ModernUiFactory.plainTextLabel("");
     private final JLabel detailBadges = new JLabel();
     private final JTextArea detailDesc = new JTextArea();
     private final JLabel detailCover = new JLabel();
@@ -151,6 +152,7 @@ public class RanobePanel extends JPanel {
     }
 
     void cancelViewTransition() {
+        resumeVersion++;
         mainContainer.cancelTransition();
     }
 
@@ -320,6 +322,7 @@ public class RanobePanel extends JPanel {
             detailRequests.invalidate();
             loadToken.incrementAndGet();
             mainContainer.showCard("EXPLORE", this::showSidebar);
+            openCatalog();
         });
 
         favToggleBtn.setFocusPainted(false);
@@ -371,8 +374,29 @@ public class RanobePanel extends JPanel {
         return panel;
     }
 
+    List<ContinueReadingPanel.Entry> recentReading() {
+        var recent = new ArrayList<>(historyRanobe.values());
+        Collections.reverse(recent);
+        return recent.stream().filter(item -> !lastReadChapterMap.getOrDefault(item.id, "").isBlank())
+                .limit(ContinueReadingPanel.LIMIT)
+                .map(item -> new ContinueReadingPanel.Entry(item.id, item.rusTitle.isBlank() ? item.title : item.rusTitle,
+                        lastReadChapterMap.get(item.id)))
+                .toList();
+    }
+
+    void resumeReading(String id) {
+        RanobeItem item = historyRanobe.get(id);
+        ChapterProgress progress = ChapterProgress.read(id, lastReadChapterMap, readerPrefs);
+        if (item != null && progress != null) showRanobeDetails(item, progress);
+    }
+
     private void showRanobeDetails(RanobeItem item) {
+        showRanobeDetails(item, null);
+    }
+
+    private void showRanobeDetails(RanobeItem item, ChapterProgress resume) {
         if (disposed) return;
+        long version = resumeVersion;
         final long request = detailRequests.next();
         loadToken.incrementAndGet();
         this.currentRanobe = item;
@@ -412,6 +436,17 @@ public class RanobePanel extends JPanel {
                     chapters.setChapters(loaded);
                     filterChapters("");
                     chapterStatus.setText(loaded.isEmpty() ? "Главы не найдены" : " ");
+                    if (resume != null && version == resumeVersion) {
+                        var chapter = resume.find(chapters.visible(), entry -> entry.id, entry -> entry.number);
+                        if (chapter == null) {
+                            chapterStatus.setText("Сохранённую главу не удалось определить. Выберите главу из списка.");
+                        } else {
+                            int target = chapters.visible().indexOf(chapter);
+                            chapterJList.setSelectedIndex(target);
+                            chapterJList.ensureIndexIsVisible(target);
+                            openChapterAtIndex(target);
+                        }
+                    }
                 }, error -> showChapterListError("ранобэ", error));
 
         workers.submit(() -> detailRequests.isCurrent(request), () -> ranobeService.fetchRanobeDetails(item), full -> {
@@ -748,7 +783,10 @@ public class RanobePanel extends JPanel {
         }, loaded -> {
             currentContent = loaded;
             if (requestedTitleId != null) {
-                lastReadChapterMap.put(requestedTitleId, "Гл. " + requestedChapter.number);
+                historyRanobe.remove(requestedTitleId);
+                historyRanobe.put(requestedTitleId, currentRanobe);
+                ChapterProgress.remember(requestedTitleId, requestedChapter.id, requestedChapter.number,
+                        lastReadChapterMap, readerPrefs);
                 savePreferences();
             }
             readerTitleLabel.setText(requestedChapter.toString());

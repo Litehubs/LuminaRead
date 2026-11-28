@@ -124,6 +124,19 @@ public final class DesktopSmoke {
                         && find(reader, JEditorPane.class).getText().contains("Smoke paragraph")
                         && book.getCurrentPageInChapter() == 1;
             }, "resume reading from relocated file");
+            onEdt(() -> {
+                button(find(windows[0], ReaderPanel.class), "< Полка").doClick();
+                button(windows[0], "Продолжить чтение").doClick();
+            });
+            var resumePanel = find(windows[0], ContinueReadingPanel.class);
+            await(() -> resumePanel.isShowing() && button(resumePanel, "Продолжить") != null,
+                    "show recent reading");
+            onEdt(() -> button(resumePanel, "Продолжить").doClick());
+            await(() -> {
+                var reader = find(windows[0], ReaderPanel.class);
+                return reader.isShowing() && find(reader, JEditorPane.class).getText().contains("Smoke paragraph")
+                        && book.getCurrentPageInChapter() == 1;
+            }, "continue reading at saved page");
             verifyBackupDialog(windows[0], profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
