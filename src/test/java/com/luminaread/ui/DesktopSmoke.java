@@ -10,6 +10,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JEditorPane;
+import javax.swing.JFileChooser;
 import javax.swing.KeyStroke;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -104,11 +105,31 @@ public final class DesktopSmoke {
                         && (focused.getText().equals("Читать") || focused.getText().equals("Продолжить чтение"))
                         && SwingUtilities.isDescendingFrom(focused, find(windows[0], LibraryPanel.class)), "focus opened book");
             }
+            Path relocated = Files.move(Path.of(book.getFilePath()), profile.resolve("relocated.txt")).toRealPath();
+            onEdt(() -> windows[0].openBookInReader(book));
+            await(() -> dialog("Укажите файл той же книги") != null, "offer file recovery");
+            onEdt(() -> find(dialog("Укажите файл той же книги"), JFileChooser.class).cancelSelection());
+            await(() -> dialog("Укажите файл той же книги") == null, "cancel file recovery");
+            require(!Path.of(book.getFilePath()).equals(relocated), "Cancel changed the path");
+            onEdt(() -> windows[0].openBookInReader(book));
+            await(() -> dialog("Укажите файл той же книги") != null, "retry file recovery");
+            onEdt(() -> {
+                var chooser = find(dialog("Укажите файл той же книги"), JFileChooser.class);
+                chooser.setSelectedFile(relocated.toFile());
+                chooser.approveSelection();
+            });
+            await(() -> {
+                var reader = find(windows[0], ReaderPanel.class);
+                return reader.isShowing() && Path.of(book.getFilePath()).equals(relocated)
+                        && find(reader, JEditorPane.class).getText().contains("Smoke paragraph")
+                        && book.getCurrentPageInChapter() == 1;
+            }, "resume reading from relocated file");
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
             var reopened = new LibraryStorageService();
             require(reopened.getAllBooks().stream().anyMatch(b -> b.getId().equals(book.getId())
-                    && b.getCurrentPageInChapter() == 1), "Restart lost the page");
+                    && b.getCurrentPageInChapter() == 1 && Path.of(b.getFilePath()).equals(relocated)),
+                    "Restart lost the page or relocated path");
 
             System.out.println("Desktop smoke passed: " + System.getProperty("os.name") + " / " + UIManager.getLookAndFeel().getName());
         } finally {

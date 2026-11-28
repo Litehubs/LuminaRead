@@ -379,13 +379,73 @@ public class LibraryStorageService {
         }
     }
 
+    /** Reconnects the existing library entry to a moved copy of the same edition. */
+    public void relocateBook(Book book, Path replacement) throws Exception {
+        String previousPath = book.getFilePath();
+        String format = book.getFormat();
+        Path previous = Path.of(previousPath);
+        requireMissingFile(previous);
+        Path target = replacement.toRealPath();
+        BookFile file = BookFile.read(target);
+        if (file.size() == 0) throw new IOException("Выбранный файл пуст.");
+
+        ParsedBook parsed = ParsedBook.read(file);
+        if (!format.equalsIgnoreCase(parsed.format())) {
+            throw new IOException("Ожидался файл в формате " + format + ", выбран " + parsed.format() + ".");
+        }
+        if (parsed.content().getChapters().isEmpty()) {
+            throw new IOException("В выбранном файле не удалось прочитать содержимое книги.");
+        }
+
+        synchronized (this) {
+            if (!state.books.contains(book) || !previousPath.equals(book.getFilePath())
+                    || !format.equals(book.getFormat())) {
+                throw new IOException("Запись книги изменилась. Откройте её снова.");
+            }
+            requireMissingFile(previous);
+            for (Book other : state.books) {
+                if (other != book && sameFile(Path.of(other.getFilePath()), target)) {
+                    throw new IOException("Этот путь уже используется другой книгой в библиотеке.");
+                }
+            }
+            parsed.checkSource();
+            book.setFilePath(target.toString());
+            try {
+                saveState();
+            } catch (UncheckedIOException | SecurityException ex) {
+                book.setFilePath(previousPath);
+                throw ex;
+            }
+            cacheBook(book, parsed);
+        }
+    }
+
+    private static boolean sameFile(Path existing, Path target) {
+        if (existing.toAbsolutePath().normalize().equals(target)) return true;
+        try {
+            return Files.isSameFile(existing, target);
+        } catch (IOException ex) {
+            // Entries with unavailable files remain in the library and may be recovered later.
+            return false;
+        }
+    }
+
+    private static void requireMissingFile(Path path) throws IOException {
+        try {
+            Files.readAttributes(path, BasicFileAttributes.class);
+        } catch (NoSuchFileException expected) {
+            return;
+        }
+        throw new IOException("Исходный путь снова доступен. Откройте книгу с полки.");
+    }
+
     public BookContent loadBookContent(Book book) throws Exception {
+        String path = book.getFilePath();
         BookFile file;
         try {
-            file = BookFile.read(Path.of(book.getFilePath()));
+            file = BookFile.read(Path.of(path));
         } catch (NoSuchFileException ex) {
-            parsedBookCache.remove(book.getId());
-            throw new IOException("Файл книги не найден по пути: " + book.getFilePath(), ex);
+            throw new BookFileMissingException(Path.of(path), ex);
         }
         ParsedBook cached = parsedBookCache.get(book.getId());
         if (cached != null && cached.file().equals(file) && book.getTotalWords() > 0) return cached.content();
@@ -395,6 +455,7 @@ public class LibraryStorageService {
 
         synchronized (this) {
             parsed.checkSource();
+            if (!path.equals(book.getFilePath())) throw new IOException("Путь книги изменился. Откройте её снова.");
             if (bookIds.contains(book.getId())) {
                 updateMetadata(book, parsed.format(), parsed.content(), false);
                 cacheBook(book, parsed);
