@@ -268,8 +268,6 @@ public class MainWindow extends JFrame {
         sidebarPanel.add(Box.createVerticalStrut(8));
         addNavButton("Моя библиотека", VIEW_LIBRARY);
         sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Чтение книги", VIEW_READER);
-        sidebarPanel.add(Box.createVerticalStrut(8));
         addNavButton("Скачать книги", VIEW_CATALOG);
         sidebarPanel.add(Box.createVerticalStrut(8));
         addNavButton("Ранобэ и Новеллы", VIEW_RANOBE);
