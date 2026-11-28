@@ -14,7 +14,7 @@ public class Book implements Serializable {
     private String series;
     private String language;
     private String description;
-    private String filePath;
+    private volatile String filePath;
     private String format;
     private byte[] coverImage;
 

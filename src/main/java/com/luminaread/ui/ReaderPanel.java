@@ -6,6 +6,7 @@ import com.luminaread.model.Bookmark;
 import com.luminaread.model.Chapter;
 import com.luminaread.model.Highlight;
 import com.luminaread.model.ReaderSettings;
+import com.luminaread.service.BookFileMissingException;
 import com.luminaread.service.DictionaryService;
 import com.luminaread.service.IDictionaryService;
 import com.luminaread.service.ITtsService;
@@ -76,6 +77,7 @@ public class ReaderPanel extends JPanel {
     private Book currentBook;
     private BookContent currentContent;
     private final ReaderBookLoader bookLoader;
+    private final BookFileRecovery fileRecovery;
     private List<String> currentChapterPages = Collections.emptyList();
     private ReaderTextSearch.Layout chapterLayout;
     private static final int SCROLL_TO_END = -1;
@@ -157,6 +159,7 @@ public class ReaderPanel extends JPanel {
         this.onBackToLibrary = onBackToLibrary;
         this.onThemeChangedGlobal = onThemeChangedGlobal;
         this.bookLoader = new ReaderBookLoader(storageService::loadBookContent);
+        this.fileRecovery = new BookFileRecovery(storageService);
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));
@@ -538,12 +541,31 @@ public class ReaderPanel extends JPanel {
             goToPosition(position, null);
         }, ex -> {
             currentContent = null;
-            statusLeftLabel.setText("Не удалось открыть книгу");
-            statusRightLabel.setText("");
-            JOptionPane.showMessageDialog(ReaderPanel.this,
-                    "Не удалось загрузить содержимое книги:\n" + ex.getMessage(),
-                    "Ошибка чтения", JOptionPane.ERROR_MESSAGE);
+            if (ex instanceof BookFileMissingException) {
+                showUnavailableBook("Файл книги не найден");
+                fileRecovery.choose(this, book, () -> statusRightLabel.setText("Проверяю файл…"),
+                        () -> openBook(book, requestedPosition),
+                        error -> showBookError("Не удалось восстановить путь к книге", error));
+            } else {
+                showBookError("Не удалось открыть книгу", ex);
+            }
         });
+    }
+
+    private void showUnavailableBook(String message) {
+        statusLeftLabel.setText(message);
+        statusRightLabel.setText("");
+        bookEditorPane.setText("<html><body><p>" + HtmlSanitizer.escapeHtml(message) + "</p>"
+                + "<p>Откройте книгу снова, чтобы повторить попытку.</p></body></html>");
+    }
+
+    private void showBookError(String message, Throwable error) {
+        showUnavailableBook(message);
+        var details = new javax.swing.JTextArea(error.getMessage() == null ? message : error.getMessage(), 3, 44);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        details.setEditable(false);
+        JOptionPane.showMessageDialog(this, new JScrollPane(details), message, JOptionPane.ERROR_MESSAGE);
     }
 
     public void goToChapterAndPage(int chapterIdx, int pageIdx) {
@@ -1260,6 +1282,7 @@ public class ReaderPanel extends JPanel {
         pageSurface.cancelTransition();
         saveReadingProgress();
         bookLoader.cancel();
+        fileRecovery.dismiss();
         dictionaryLookup.cancel();
         anchorIndex.cancel();
         if (anchors != null && !anchors.isReady()) anchors = null;
