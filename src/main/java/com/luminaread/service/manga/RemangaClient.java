@@ -1,68 +1,65 @@
 package com.luminaread.service.manga;
 
-import com.luminaread.util.HttpText;
-
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.util.HtmlSanitizer;
+import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Dedicated API client for Remanga (RU).
  */
 public class RemangaClient {
 
-    private static final String REM_API = "https://api.remanga.org/api";
+    private static final String REM_API = "https://api.remanga.org/api/v2";
     public static final String REM_SOURCE = "Remanga (RU)";
+    private static final int FEED_PAGE_SIZE = 100;
+    private static final int MAX_FEED_PAGES = 50;
 
-    private static final String BROWSER_UA =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+    private static final String USER_AGENT = "LuminaRead (+https://github.com/Litehubs/LuminaRead)";
 
     public List<MangaItem> search(String query) {
         List<MangaItem> list = new ArrayList<>();
         try {
-            String apiUrl = REM_API + "/search/?count=24";
-            if (query != null && !query.trim().isEmpty()) {
-                apiUrl += "&query=" + URLEncoder.encode(query.trim(), StandardCharsets.UTF_8.name());
-            } else {
-                apiUrl += "&ordering=-rating";
+            String term = query == null ? "" : query.strip();
+            String url = term.isEmpty() ? REM_API + "/search/catalog/?count=24&ordering=-rating"
+                    : REM_API + "/search/?count=24&query=" + URLEncoder.encode(term, StandardCharsets.UTF_8);
+            Object root = Json.parse(httpGet(url));
+            if (!(root instanceof Map<?, ?> result) || !(result.get("results") instanceof List<?> items)) {
+                throw new IOException("В ответе Remanga отсутствует список");
             }
-            String json = httpGet(apiUrl);
-            Object root = Json.parse(json);
-            if (!(root instanceof Map)) throw new IOException("Некорректный ответ Remanga");
-            Object data = ((Map<?, ?>) root).get("content");
-            if (!(data instanceof List)) throw new IOException("В ответе Remanga отсутствует список");
-            for (Object o : (List<?>) data) {
-                if (!(o instanceof Map)) continue;
-                Map<?, ?> m = (Map<?, ?>) o;
-                String dir = str(m.get("dir"));
+            for (Object item : items) {
+                if (!(item instanceof Map<?, ?> manga)) continue;
+                String dir = str(manga.get("dir"));
                 if (dir.isEmpty()) continue;
-                String mainName = str(m.get("main_name"));
-                String rusName = str(m.get("rus_name"));
-                String enName = str(m.get("en_name"));
-                String title = mainName.isEmpty() ? (enName.isEmpty() ? rusName : enName) : mainName;
-                String coverUrl = remangaCover(m.get("cover"));
-                if (coverUrl.isEmpty()) coverUrl = remangaCover(m.get("img"));
-                String status = extractStatusLabel(m.get("status"));
-                String typeLabel = str(m.get("type"));
-                String rating = str(m.get("avg_rating"));
+                String rusName = str(manga.get("main_name"));
+                String otherName = str(manga.get("secondary_name"));
+                String title = otherName.isEmpty() ? rusName : otherName;
+                String coverUrl = remangaCover(manga.get("cover"));
+                String status = name(manga.get("status"));
+                String typeLabel = name(manga.get("type"));
+                String rating = str(manga.get("avg_rating"));
                 StringBuilder desc = new StringBuilder();
                 if (!typeLabel.isEmpty()) desc.append(typeLabel);
-                String year = str(m.get("issue_year"));
+                String year = str(manga.get("issue_year"));
                 if (!year.isEmpty() && !"0".equals(year)) desc.append(desc.length() > 0 ? " • " : "").append(year);
-                String chapters = str(m.get("count_chapters"));
+                String chapters = str(manga.get("count_chapters"));
                 if (!chapters.isEmpty() && !"0".equals(chapters)) desc.append(desc.length() > 0 ? " • " : "").append("глав: ").append(chapters);
-                list.add(new MangaItem("rem:" + dir, title, rusName, desc.length() == 0 ? "Описание на странице тайтла." : desc.toString(),
+                list.add(new MangaItem("rem:" + dir, title, title.equals(rusName) ? "" : rusName, desc.length() == 0 ? "Описание на странице тайтла." : desc.toString(),
                         coverUrl, REM_SOURCE, status, rating.isEmpty() ? "★ —" : "★ " + rating));
             }
         } catch (Exception ex) {
@@ -74,16 +71,8 @@ public class RemangaClient {
     public String fetchDescription(MangaItem manga) {
         if (manga == null) return "Описание отсутствует.";
         try {
-            String dir = manga.id.startsWith("rem:") ? manga.id.substring(4) : manga.id;
-            String json = httpGet(REM_API + "/titles/" + slashEncode(dir) + "/");
-            Object root = Json.parse(json);
-            if (root instanceof Map) {
-                Object contentObj = ((Map<?, ?>) root).get("content");
-                if (contentObj instanceof Map) {
-                    String text = str(((Map<?, ?>) contentObj).get("description"));
-                    if (!text.isEmpty()) return cleanDescription(text);
-                }
-            }
+            String text = str(readTitle(manga).get("description"));
+            if (!text.isEmpty()) return cleanDescription(text);
         } catch (Exception ex) {
             java.util.logging.Logger.getLogger(RemangaClient.class.getName())
                     .log(java.util.logging.Level.FINE, "Полное описание Remanga недоступно", ex);
@@ -91,95 +80,94 @@ public class RemangaClient {
         return manga.description != null && !manga.description.isEmpty() ? manga.description : "Описание отсутствует.";
     }
 
+    private Map<?, ?> readTitle(MangaItem manga) throws IOException {
+        String dir = manga.id.startsWith("rem:") ? manga.id.substring(4) : manga.id;
+        Object root = Json.parse(httpGet(REM_API + "/titles/" + encodeSegment(dir) + "/"));
+        if (root instanceof Map<?, ?> title) return title;
+        throw new IOException("Некорректные данные произведения Remanga");
+    }
+
     public List<MangaChapter> fetchChapters(MangaItem manga) {
-        List<MangaChapter> chapters = new ArrayList<>();
-        if (manga == null) return chapters;
+        if (manga == null) return List.of();
         try {
-            String dir = manga.id.startsWith("rem:") ? manga.id.substring(4) : manga.id;
-            String titleJson = httpGet(REM_API + "/titles/" + slashEncode(dir) + "/");
-            Object tr = Json.parse(titleJson);
-            if (!(tr instanceof Map) || !(((Map<?, ?>) tr).get("content") instanceof Map))
-                throw new IOException("Некорректные данные произведения Remanga");
-            if (tr instanceof Map) {
-                Object contentObj = ((Map<?, ?>) tr).get("content");
-                if (contentObj instanceof Map) {
-                    Object branchesObj = ((Map<?, ?>) contentObj).get("branches");
-                    if (branchesObj instanceof List && !((List<?>) branchesObj).isEmpty()) {
-                        List<String> bIds = new ArrayList<>();
-                        for (Object b : (List<?>) branchesObj) {
-                            if (b instanceof Map) {
-                                String bid = str(((Map<?, ?>) b).get("id"));
-                                if (!bid.isEmpty()) bIds.add(bid);
-                            }
-                        }
-                        if (!bIds.isEmpty()) {
-                            String branchParam = String.join(",", bIds);
-                            int page = 1;
-                            boolean hasMore = true;
-                            while (hasMore && page <= 5) {
-                                String chJson = httpGet(REM_API + "/titles/chapters/?branch_id=" + branchParam
-                                        + "&count=100&ordering=index&page=" + page);
-                                Object cr = Json.parse(chJson);
-                                if (!(cr instanceof Map)) throw new IOException("Некорректный список глав Remanga");
-                                Object chData = ((Map<?, ?>) cr).get("content");
-                                if (!(chData instanceof List)) throw new IOException("Некорректный список глав Remanga");
-                                if (((List<?>) chData).isEmpty()) break;
-                                for (Object o : (List<?>) chData) {
-                                    if (!(o instanceof Map)) continue;
-                                    Map<?, ?> c = (Map<?, ?>) o;
-                                    String chId = str(c.get("id"));
-                                    String num = str(c.get("chapter"));
-                                    if (num.isEmpty()) num = str(c.get("index"));
-                                    if (num.isEmpty()) continue;
-                                    String chTitle = str(c.get("name"));
-                                    chapters.add(new MangaChapter("remc:" + chId, num, chTitle, "ru", REM_SOURCE));
-                                }
-                                List<?> list = (List<?>) chData;
-                                if (list.size() < 100) hasMore = false;
-                                else page++;
-                            }
-                        }
+            if (!(readTitle(manga).get("branches") instanceof List<?> branches)) {
+                throw new IOException("Remanga не вернул список переводов");
+            }
+            Set<String> branchIds = new LinkedHashSet<>();
+            for (Object branch : branches) {
+                if (!(branch instanceof Map<?, ?> value) || !(value.get("id") instanceof Long id) || id <= 0) {
+                    throw new IOException("Remanga вернул некорректный идентификатор перевода");
+                }
+                branchIds.add(id.toString());
+            }
+            return readFeed(branchIds, this::httpGet);
+        } catch (IOException | IllegalArgumentException ex) {
+            throw new IllegalStateException("Не удалось загрузить главы Remanga", ex);
+        }
+    }
+
+    static List<MangaChapter> readFeed(Set<String> branches, ChapterResponse response) throws IOException {
+        List<MangaChapter> chapters = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        int remainingPages = MAX_FEED_PAGES;
+        for (String branch : branches) {
+            for (int page = 1; ; page++) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                if (remainingPages-- == 0) throw new IOException("Remanga вернул слишком много страниц глав");
+                String url = REM_API + "/titles/chapters/?branch_id=" + branch
+                        + "&count=" + FEED_PAGE_SIZE + "&ordering=index&page=" + page;
+                Object root = Json.parse(response.get(url));
+                if (!(root instanceof Map<?, ?> data) || !(data.get("results") instanceof List<?> entries)
+                        || entries.size() > FEED_PAGE_SIZE || !data.containsKey("next")) {
+                    throw new IOException("Некорректная страница глав Remanga");
+                }
+                for (Object entry : entries) {
+                    if (!(entry instanceof Map<?, ?> chapter)) throw new IOException("Некорректная глава Remanga");
+                    String id = str(chapter.get("id"));
+                    if (id.isEmpty() || !ids.add(id)) throw new IOException("Remanga вернул повторную или неполную главу");
+                    String number = str(chapter.get("chapter"));
+                    if (number.isEmpty()) number = str(chapter.get("index"));
+                    if (!number.isEmpty()) {
+                        chapters.add(new MangaChapter("remc:" + id, number, str(chapter.get("name")), "ru", REM_SOURCE));
                     }
                 }
+                Object next = data.get("next");
+                if (next == null) break;
+                if (entries.isEmpty() || !(next instanceof Long nextPage) || nextPage != page + 1L) {
+                    throw new IOException("Некорректный номер следующей страницы глав Remanga");
+                }
             }
-        } catch (Exception ex) {
-            throw new IllegalStateException("Не удалось загрузить главы Remanga", ex);
         }
         return chapters;
     }
 
     public List<String> fetchPageUrls(MangaChapter chapter) {
-        List<String> pages = new ArrayList<>();
-        if (chapter == null) return pages;
+        if (chapter == null) return List.of();
         try {
-            String chId = chapter.id.startsWith("remc:") ? chapter.id.substring(5) : chapter.id;
-            String json = httpGet(REM_API + "/titles/chapters/" + slashEncode(chId) + "/");
-            Object root = Json.parse(json);
-            if (root instanceof Map) {
-                Object contentObj = ((Map<?, ?>) root).get("content");
-                if (contentObj instanceof Map) {
-                    Object pagesObj = ((Map<?, ?>) contentObj).get("pages");
-                    if (pagesObj instanceof List) {
-                        for (Object group : (List<?>) pagesObj) {
-                            if (group instanceof List) {
-                                for (Object pg : (List<?>) group) {
-                                    if (pg instanceof Map) {
-                                        String link = str(((Map<?, ?>) pg).get("link"));
-                                        if (!link.isEmpty()) pages.add(normalizeRemangaUrl(link));
-                                    }
-                                }
-                            } else if (group instanceof Map) {
-                                String link = str(((Map<?, ?>) group).get("link"));
-                                if (!link.isEmpty()) pages.add(normalizeRemangaUrl(link));
-                            }
-                        }
-                    }
+            String id = chapter.id.startsWith("remc:") ? chapter.id.substring(5) : chapter.id;
+            Object root = Json.parse(httpGet(REM_API + "/titles/chapters/" + encodeSegment(id) + "/"));
+            if (!(root instanceof Map<?, ?> data) || !(data.get("pages") instanceof List<?> groups)) {
+                throw new IOException("Remanga не вернул страницы главы");
+            }
+            List<String> pages = new ArrayList<>();
+            for (Object group : groups) {
+                if (group instanceof List<?> list) {
+                    for (Object page : list) addPage(pages, page);
+                } else {
+                    addPage(pages, group);
                 }
             }
-        } catch (Exception ex) {
+            return pages;
+        } catch (IOException | IllegalArgumentException ex) {
             throw new IllegalStateException("Не удалось загрузить страницы Remanga", ex);
         }
-        return pages;
+    }
+
+    private static void addPage(List<String> pages, Object page) {
+        if (page instanceof Map<?, ?> entry) {
+            String link = str(entry.get("link"));
+            if (!link.isEmpty()) pages.add(normalizeRemangaUrl(link));
+        }
     }
 
     public static String normalizeRemangaUrl(String link) {
@@ -204,20 +192,8 @@ public class RemangaClient {
         return "";
     }
 
-    private static String extractStatusLabel(Object obj) {
-        if (obj instanceof Map) return str(((Map<?, ?>) obj).get("label"));
-        if (obj instanceof List) {
-            StringBuilder sb = new StringBuilder();
-            for (Object o : (List<?>) obj) {
-                String l = extractStatusLabel(o);
-                if (!l.isEmpty()) {
-                    if (sb.length() > 0) sb.append(", ");
-                    sb.append(l);
-                }
-            }
-            return sb.toString();
-        }
-        return str(obj);
+    private static String name(Object value) {
+        return value instanceof Map<?, ?> fields ? str(fields.get("name")) : str(value);
     }
 
     private static String cleanDescription(String raw) {
@@ -234,13 +210,8 @@ public class RemangaClient {
         return text.isEmpty() ? "Описание отсутствует." : text;
     }
 
-    private static String slashEncode(String s) {
-        if (s == null) return "";
-        try {
-            return URLEncoder.encode(s, "UTF-8").replace("%2F", "/").replace("+", "%20");
-        } catch (Exception e) {
-            return s;
-        }
+    private static String encodeSegment(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
     private static String str(Object o) {
@@ -251,10 +222,9 @@ public class RemangaClient {
         URL url = URI.create(urlStr).toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
-        conn.setRequestProperty("User-Agent", BROWSER_UA);
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestProperty("User-Agent", USER_AGENT);
         conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("Referer", "https://remanga.org/");
-        conn.setRequestProperty("Origin", "https://remanga.org");
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(20000);
 

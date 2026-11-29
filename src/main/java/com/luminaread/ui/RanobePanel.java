@@ -8,6 +8,7 @@ import com.luminaread.parser.PaginationEngine;
 import com.luminaread.service.IRanobeService;
 import com.luminaread.service.MediaCacheService;
 import com.luminaread.service.YandexAuthService;
+import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.service.ranobe.RanobeCoverLoader;
 import com.luminaread.util.LatestRequest;
 
@@ -61,6 +62,7 @@ public class RanobePanel extends JPanel {
     private boolean isZenActive = false;
 
     private final JTextField searchField = new JTextField();
+    private final FavoriteUpdates updates = new FavoriteUpdates(false, language -> chapterChecks());
     private final JButton clearHistoryButton = new JButton("Очистить историю");
     private final JComboBox<String> categoryTabs = new JComboBox<>(new String[]{
             "🔥 Популярное сейчас", "⭐ Избранное ранобэ", "🕒 История чтения"
@@ -152,6 +154,7 @@ public class RanobePanel extends JPanel {
     }
 
     void cancelViewTransition() {
+        updates.cancel();
         resumeVersion++;
         mainContainer.cancelTransition();
     }
@@ -237,7 +240,16 @@ public class RanobePanel extends JPanel {
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
         return new CatalogExploreView("📜 LuminaRead — Ранобэ и новеллы", new Color(129, 199, 132),
-                authBtn, filters, searchField, find, gridContainer, statusLabel);
+                authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
+    }
+
+    private List<ChapterUpdates.Title> chapterChecks() {
+        return favoriteRanobe.values().stream().map(item -> {
+            ChapterProgress saved = ChapterProgress.read(item.id, lastReadChapterMap, readerPrefs);
+            ChapterUpdates.Progress progress = saved == null ? null : saved.updatePosition();
+            return new ChapterUpdates.Title(item.getDisplayTitle(),
+                    () -> ChapterUpdates.ranobe(ranobeService.fetchChapters(item.id), progress));
+        }).toList();
     }
 
     private void startSearchFromField() {
@@ -248,6 +260,7 @@ public class RanobePanel extends JPanel {
     private void onCategoryChanged() {
         searchRequests.invalidate();
         int idx = categoryTabs.getSelectedIndex();
+        updates.showInFavorites(idx == 1, !favoriteRanobe.isEmpty());
         clearHistoryButton.setVisible(idx == 2 && !historyRanobe.isEmpty());
         if (idx == 0) {
             performSearch(searchField.getText());
@@ -321,8 +334,9 @@ public class RanobePanel extends JPanel {
         backBtn.addActionListener(e -> {
             detailRequests.invalidate();
             loadToken.incrementAndGet();
+            if (categoryTabs.getSelectedIndex() == 0) openCatalog();
+            else onCategoryChanged();
             mainContainer.showCard("EXPLORE", this::showSidebar);
-            openCatalog();
         });
 
         favToggleBtn.setFocusPainted(false);
@@ -396,6 +410,7 @@ public class RanobePanel extends JPanel {
 
     private void showRanobeDetails(RanobeItem item, ChapterProgress resume) {
         if (disposed) return;
+        updates.cancel();
         long version = resumeVersion;
         final long request = detailRequests.next();
         loadToken.incrementAndGet();

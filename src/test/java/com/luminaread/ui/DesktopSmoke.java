@@ -3,16 +3,23 @@ package com.luminaread.ui;
 import com.luminaread.model.Book;
 import com.luminaread.model.Highlight;
 import com.luminaread.model.ReaderSettings;
+import com.luminaread.model.manga.MangaChapter;
+import com.luminaread.model.manga.MangaItem;
+import com.luminaread.model.ranobe.RanobeItemFactory;
 import com.luminaread.service.LibraryStorageService;
+import com.luminaread.service.MangaService;
 import com.luminaread.service.OnlineCatalogService;
+import com.luminaread.service.RanobeService;
 import com.luminaread.service.TtsService;
 
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JEditorPane;
 import javax.swing.JFileChooser;
 import javax.swing.KeyStroke;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
@@ -26,6 +33,8 @@ import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -140,6 +149,7 @@ public final class DesktopSmoke {
             }, "continue reading at saved page");
             verifyBackupDialog(windows[0], profile);
             verifyCollectionsAndNotes(windows[0], storage, book);
+            verifyFavoriteUpdates(windows[0]);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
             var reopened = new LibraryStorageService();
@@ -189,6 +199,86 @@ public final class DesktopSmoke {
         await(() -> book.getCurrentPageInChapter() == 0
                 && find(reader, JEditorPane.class).getDocument().getLength() > 1000,
                 "load the book from a quote");
+    }
+
+    private static void verifyFavoriteUpdates(MainWindow owner) throws Exception {
+        JDialog[] catalog = new JDialog[1];
+        MangaPanel[] manga = new MangaPanel[1];
+        RanobePanel[] ranobe = new RanobePanel[1];
+        try {
+            onEdt(() -> {
+                var mangaSource = new MangaService() {
+                    @Override public void loadMangaState(Map<String, MangaItem> favorites, Map<String, MangaItem> history,
+                                                         Map<String, String> progress, Map<String, String> prefs) {
+                        favorites.put("manga", new MangaItem("manga", "Manga smoke", "", "", "", "MangaDex", "", ""));
+                        ChapterProgress.remember("manga", "first", "1", progress, prefs);
+                    }
+
+                    @Override public List<MangaChapter> fetchChapters(MangaItem item) {
+                        require(!SwingUtilities.isEventDispatchThread(), "Manga request on the UI thread");
+                        return List.of(new MangaChapter("first", "1", "", "ru", "MangaDex"),
+                                new MangaChapter("second", "2", "", "en", "MangaDex"),
+                                new MangaChapter("third", "3", "", "ru", "MangaDex"));
+                    }
+                };
+                var ranobeSource = new RanobeService() {
+                    @Override public <T extends com.luminaread.model.ranobe.RanobeItem> void loadRanobeState(
+                            Map<String, T> favorites, Map<String, T> history, Map<String, String> progress,
+                            Map<String, String> prefs, RanobeItemFactory<T> factory) {
+                        favorites.put("ranobe", factory.create("ranobe", "Ranobe smoke", "", "", "",
+                                "", "", "", List.of(), List.of()));
+                    }
+
+                    @Override public List<RanobeChapter> fetchChapters(String id) {
+                        require(!SwingUtilities.isEventDispatchThread(), "Ranobe request on the UI thread");
+                        return List.of(new RanobeChapter("first", "1", "1", "", "", ""));
+                    }
+                };
+                manga[0] = new MangaPanel(null, mangaSource, false);
+                ranobe[0] = new RanobePanel(null, ranobeSource, false, url -> null);
+
+                catalog[0] = new JDialog(owner);
+                catalog[0].setContentPane(manga[0]);
+                catalog[0].setSize(950, 580);
+                catalog[0].setLocationRelativeTo(owner);
+                catalog[0].setVisible(true);
+                verifyAndSelectFavorites(manga[0]);
+                find(find(manga[0], FavoriteUpdates.class), JComboBox.class).setSelectedIndex(1);
+                button(manga[0], "Проверить обновления").doClick();
+            });
+            verifyUpdateReport("Обновления в избранном · Английский", "Manga smoke", "Новых глав: 1 · гл. 2");
+
+            onEdt(() -> {
+                catalog[0].setContentPane(ranobe[0]);
+                catalog[0].validate();
+                verifyAndSelectFavorites(ranobe[0]);
+                button(ranobe[0], "Проверить обновления").doClick();
+            });
+            verifyUpdateReport("Обновления в избранном", "Ranobe smoke", "Чтение ещё не начато · т. 1, гл. 1");
+        } finally {
+            onEdt(() -> {
+                if (manga[0] != null) manga[0].disposeResources();
+                if (ranobe[0] != null) ranobe[0].disposeResources();
+                if (catalog[0] != null) catalog[0].dispose();
+            });
+        }
+    }
+
+    private static void verifyAndSelectFavorites(Container panel) {
+        JButton check = button(panel, "Проверить обновления");
+        require(!check.isShowing(), "Update check is visible outside favorites");
+        find(panel, JComboBox.class).setSelectedIndex(1);
+        require(check.isShowing() && check.isEnabled() && check.isFocusable(), "Update check is unavailable in favorites");
+    }
+
+    private static void verifyUpdateReport(String title, String name, String result) throws Exception {
+        await(() -> dialog(title) != null, "show favorite updates");
+        onEdt(() -> {
+            JDialog report = dialog(title);
+            String text = find(report, JTextArea.class).getText();
+            require(text.contains(name) && text.contains(result), "Incorrect update result: " + text);
+            report.dispose();
+        });
     }
 
     private static void verifyBackupDialog(MainWindow window, Path profile) throws Exception {
