@@ -6,6 +6,7 @@ import com.luminaread.model.Book;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
 import com.luminaread.service.LibraryStorageService;
+import com.luminaread.util.WrapLayout;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,6 +17,10 @@ import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
+import javax.swing.JTextField;
+import javax.swing.Timer;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -31,6 +36,12 @@ public class StatsAndNotesPanel extends JPanel {
     private final BiConsumer<String, ReadingPosition> onJumpToBookPosition;
 
     private final JPanel metricsGrid;
+    private final JTextField search = new JTextField(20);
+    private final JLabel searchLabel = new JLabel("Поиск по заметкам");
+    private final JLabel matches = new JLabel();
+    private final JButton exportBtn = new JButton("Экспорт в Markdown");
+    private final CollectionPicker collectionFilter = new CollectionPicker(this::refreshNotes);
+    private final Timer searchDelay = new Timer(150, event -> refreshNotes());
     private final NotesPages<Bookmark> bookmarkPages;
     private final NotesPages<Highlight> highlightPages;
     private ThemePalette currentTheme;
@@ -47,25 +58,34 @@ public class StatsAndNotesPanel extends JPanel {
         topContainer.setBorder(BorderFactory.createEmptyBorder(16, 22, 8, 22));
         topContainer.setOpaque(false);
 
-        JPanel headerBar = new JPanel(new BorderLayout());
-        headerBar.setOpaque(false);
-        JLabel titleLbl = new JLabel("Статистика чтения, закладки и сохраненные цитаты");
-        titleLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 17));
-        headerBar.add(titleLbl, BorderLayout.WEST);
-
-        JButton exportBtn = ModernUiFactory.createPrimaryButton("Экспорт цитат и закладок в Markdown (.md)", currentTheme);
-        exportBtn.addActionListener(e -> exportNotesToFile());
-        headerBar.add(exportBtn, BorderLayout.EAST);
+        JPanel filters = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
+        filters.setOpaque(false);
+        searchLabel.setLabelFor(search);
+        search.setToolTipText("Поиск по цитатам, заметкам и закладкам");
+        collectionFilter.getAccessibleContext().setAccessibleName("Фильтр заметок по коллекции");
+        searchDelay.setRepeats(false);
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            @Override public void insertUpdate(DocumentEvent event) { searchDelay.restart(); }
+            @Override public void removeUpdate(DocumentEvent event) { searchDelay.restart(); }
+            @Override public void changedUpdate(DocumentEvent event) { searchDelay.restart(); }
+        });
+        search.addActionListener(event -> refreshNotes());
+        exportBtn.addActionListener(event -> exportNotesToFile());
+        filters.add(searchLabel);
+        filters.add(search);
+        filters.add(collectionFilter);
+        filters.add(exportBtn);
+        filters.add(matches);
 
         metricsGrid = new JPanel(new GridLayout(1, 5, 12, 0));
         metricsGrid.setOpaque(false);
 
-        topContainer.add(headerBar, BorderLayout.NORTH);
-        topContainer.add(metricsGrid, BorderLayout.CENTER);
+        topContainer.add(metricsGrid, BorderLayout.NORTH);
+        topContainer.add(filters, BorderLayout.CENTER);
         add(topContainer, BorderLayout.NORTH);
 
-        bookmarkPages = new NotesPages<>("Закладки в книгах", "Пока нет сохранённых закладок.", this::createBookmarkRow);
-        highlightPages = new NotesPages<>("Цитаты и заметки", "Пока нет сохранённых цитат и заметок.", this::createHighlightRow);
+        bookmarkPages = new NotesPages<>("Закладки в книгах", "Закладки не найдены.", this::createBookmarkRow);
+        highlightPages = new NotesPages<>("Цитаты и заметки", "Цитаты и заметки не найдены.", this::createHighlightRow);
         JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, bookmarkPages, highlightPages);
         splitPane.setResizeWeight(0.45);
         splitPane.setBorder(BorderFactory.createEmptyBorder(0, 22, 20, 22));
@@ -98,9 +118,17 @@ public class StatsAndNotesPanel extends JPanel {
         List<Highlight> highlights = storageService.getHighlights(null);
         metricsGrid.add(createMetricCard("Закладки и цитаты", bookmarks.size() + " / " + highlights.size(),
                 "Закладок / Цитат"));
-        bookmarkPages.refresh(bookmarks);
-        highlightPages.refresh(highlights);
+        collectionFilter.refresh(storageService.getCollections());
+        refreshNotes();
+    }
 
+    private void refreshNotes() {
+        searchDelay.stop();
+        var notes = storageService.findNotes(search.getText(), collectionFilter.selectedId());
+        bookmarkPages.refresh(notes.bookmarks());
+        highlightPages.refresh(notes.highlights());
+        boolean filtered = !search.getText().isBlank() || collectionFilter.selectedId() != null;
+        matches.setText(filtered ? "Найдено: " + (notes.bookmarks().size() + notes.highlights().size()) : "");
         revalidate();
         repaint();
     }
@@ -194,7 +222,7 @@ public class StatsAndNotesPanel extends JPanel {
 
         JButton goBtn = ModernUiFactory.createFlatButton("Открыть", currentTheme);
         goBtn.addActionListener(e -> onJumpToBookPosition.accept(hl.getBookId(),
-                new ReadingPosition(hl.getChapterIndex(), 0, 0)));
+                new ReadingPosition(hl.getChapterIndex(), 0, 0, hl.getTextStart(), null)));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
         delBtn.addActionListener(e -> {
@@ -214,28 +242,30 @@ public class StatsAndNotesPanel extends JPanel {
         JFileChooser chooser = new JFileChooser();
         chooser.setDialogTitle("Экспорт цитат и закладок в файл Markdown");
         chooser.setSelectedFile(new File("LuminaRead_Quotes_and_Notes.md"));
-        if (chooser.showSaveDialog(this) == JFileChooser.APPROVE_OPTION) {
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File out = chooser.getSelectedFile();
+        if (out.exists() && JOptionPane.showConfirmDialog(this, "Заменить существующий файл?",
+                "Экспорт заметок", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        var notes = storageService.findNotes(search.getText(), collectionFilter.selectedId());
+        UiPersistenceErrors.defer(this, storageService, "Не удалось экспортировать заметки.", () -> {
             try {
-                File out = chooser.getSelectedFile();
-                if (out.exists() && JOptionPane.showConfirmDialog(this, "Заменить существующий файл?",
-                        "Экспорт заметок", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-                storageService.exportNotesAndHighlightsToMarkdown(out);
-                JOptionPane.showMessageDialog(this,
-                        "Цитаты и закладки успешно экспортированы в:\n" + out.getAbsolutePath(),
-                        "Экспорт завершен", JOptionPane.INFORMATION_MESSAGE);
-            } catch (Exception ex) {
-                java.util.logging.Logger.getLogger(StatsAndNotesPanel.class.getName())
-                        .log(java.util.logging.Level.WARNING, "Не удалось экспортировать заметки", ex);
-                JOptionPane.showMessageDialog(this,
-                        "Ошибка экспорта: " + ex.getMessage(),
-                        "Ошибка", JOptionPane.ERROR_MESSAGE);
+                storageService.exportNotes(out, notes);
+            } catch (java.io.IOException ex) {
+                throw new java.io.UncheckedIOException(ex);
             }
-        }
+        }, () -> {
+            if (isShowing()) JOptionPane.showMessageDialog(this, "Цитаты и закладки сохранены.",
+                    "Экспорт завершён", JOptionPane.INFORMATION_MESSAGE);
+        });
     }
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
         setBackground(theme.getBackground());
+        ModernUiFactory.styleTextField(search, theme);
+        ModernUiFactory.styleFlatButton(exportBtn, theme);
+        searchLabel.setForeground(theme.getTextPrimary());
+        matches.setForeground(theme.getTextSecondary());
         bookmarkPages.applyTheme(theme);
         highlightPages.applyTheme(theme);
         refreshData();

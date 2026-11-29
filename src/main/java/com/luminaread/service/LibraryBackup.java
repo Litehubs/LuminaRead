@@ -210,6 +210,7 @@ public final class LibraryBackup {
                     throw new IOException("Некорректная книга в архиве.");
                 }
             }
+            LibraryStorageService.verifyCollections(catalog, ids);
             for (var bookmark : catalog.bookmarks) {
                 if (!ProgressStore.validId(bookmark.getId()) || !ProgressStore.validId(bookmark.getBookId())) {
                     throw new IOException("Некорректная закладка в архиве.");

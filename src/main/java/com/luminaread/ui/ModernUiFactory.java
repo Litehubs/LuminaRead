@@ -41,6 +41,7 @@ public final class ModernUiFactory {
         combo.setRenderer(new DefaultListCellRenderer() {
             @Override public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value,
                     int index, boolean selected, boolean hasFocus) {
+                putClientProperty("html.disable", Boolean.TRUE);
                 JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, selected, hasFocus);
                 label.setOpaque(true);
                 label.setBackground(selected ? new Color(49, 67, 129) : new Color(242, 244, 249));

@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import com.luminaread.model.Book;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
+import com.luminaread.service.LibraryNotes;
 import com.luminaread.service.LibraryStorageService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -68,9 +69,11 @@ class LibraryAuditTest {
                 .mapToObj(i -> new Bookmark("book", "Book", i, "Chapter", i, 12, "Bookmark " + i, "")).toList());
         var highlights = new CopyOnWriteArrayList<>(IntStream.range(0, 2001)
                 .mapToObj(i -> new Highlight("book", "Book", i, "Chapter", "Quote " + i, "Note", "#abc")).toList());
+        highlights.get(2000).setTextRange(8, 12);
         var library = inProfile(folder, () -> new LibraryStorageService() {
             @Override public List<Bookmark> getBookmarks(String id) { return List.copyOf(bookmarks); }
             @Override public List<Highlight> getHighlights(String id) { return List.copyOf(highlights); }
+            @Override public LibraryNotes findNotes(String query, String collectionId) { return new LibraryNotes(bookmarks, highlights); }
             @Override public void removeBookmark(String id) { bookmarks.removeIf(note -> note.getId().equals(id)); }
             @Override public void removeHighlight(String id) { highlights.removeIf(note -> note.getId().equals(id)); }
         });
@@ -87,6 +90,7 @@ class LibraryAuditTest {
             assertEquals(2000, jumped.get().pageIndex());
             click(split.getRightComponent(), "Открыть");
             assertEquals(2000, jumped.get().chapterIndex());
+            assertEquals(8, jumped.get().textOffset());
             click(split.getLeftComponent(), "Удалить");
             click(split.getRightComponent(), "Удалить");
         });
