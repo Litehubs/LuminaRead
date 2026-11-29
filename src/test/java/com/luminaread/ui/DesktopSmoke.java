@@ -1,6 +1,7 @@
 package com.luminaread.ui;
 
 import com.luminaread.model.Book;
+import com.luminaread.model.Highlight;
 import com.luminaread.model.ReaderSettings;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.service.OnlineCatalogService;
@@ -138,12 +139,13 @@ public final class DesktopSmoke {
                         && book.getCurrentPageInChapter() == 1;
             }, "continue reading at saved page");
             verifyBackupDialog(windows[0], profile);
+            verifyCollectionsAndNotes(windows[0], storage, book);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
             var reopened = new LibraryStorageService();
             require(reopened.getAllBooks().stream().anyMatch(b -> b.getId().equals(book.getId())
-                    && b.getCurrentPageInChapter() == 1 && Path.of(b.getFilePath()).equals(relocated)),
-                    "Restart lost the page or relocated path");
+                    && b.getCurrentPageInChapter() == 0 && Path.of(b.getFilePath()).equals(relocated)),
+                    "Restart lost the quote's page or relocated path");
 
             System.out.println("Desktop smoke passed: " + System.getProperty("os.name") + " / " + UIManager.getLookAndFeel().getName());
         } finally {
@@ -152,6 +154,41 @@ public final class DesktopSmoke {
                 for (Window window : Window.getWindows()) window.dispose();
             });
         }
+    }
+
+    private static void verifyCollectionsAndNotes(MainWindow window, LibraryStorageService storage, Book book)
+            throws Exception {
+        var collection = storage.createCollectionForBook("Проверка коллекции", book.getId());
+        var quote = new Highlight(book.getId(), book.getTitle(), 0, "Chapter",
+                "Smoke paragraph", "Особая заметка", null);
+        quote.setTextRange(0, "Smoke paragraph".length());
+        storage.addHighlight(quote);
+
+        onEdt(() -> button(window, "Моя библиотека").doClick());
+        onEdt(() -> {
+            var library = find(window, LibraryPanel.class);
+            var picker = find(library, CollectionPicker.class);
+            require(picker.isShowing(), "Collection filter is hidden");
+            picker.setSelectedIndex(1);
+            require(collection.id().equals(picker.selectedId()), "Collection cannot be selected");
+            button(window, "Цитаты и Статистика").doClick();
+        });
+        var notes = find(window, StatsAndNotesPanel.class);
+        onEdt(() -> {
+            find(notes, CollectionPicker.class).setSelectedIndex(1);
+            var search = find(notes, JTextField.class);
+            search.setText("несуществующий запрос");
+            search.postActionEvent();
+            require(button(notes, "Открыть") == null, "An unrelated quote matched the search");
+            search.setText("ОСОБАЯ");
+            search.postActionEvent();
+            button(notes, "Открыть").doClick();
+        });
+        await(() -> find(window, ReaderPanel.class).isShowing(), "open a quote from search results");
+        var reader = find(window, ReaderPanel.class);
+        await(() -> book.getCurrentPageInChapter() == 0
+                && find(reader, JEditorPane.class).getDocument().getLength() > 1000,
+                "load the book from a quote");
     }
 
     private static void verifyBackupDialog(MainWindow window, Path profile) throws Exception {

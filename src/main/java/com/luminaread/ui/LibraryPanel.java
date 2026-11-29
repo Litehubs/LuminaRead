@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import com.luminaread.model.Book;
 import com.luminaread.service.BookImport;
 import com.luminaread.service.LibraryStorageService;
+import com.luminaread.util.WrapLayout;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -30,6 +31,8 @@ import java.util.function.Consumer;
 
 public class LibraryPanel extends JPanel {
     private final BookImportDialog bookImport;
+    private final CollectionPicker collectionFilter;
+    private final CollectionDialogs collections;
     private final LibraryStorageService storageService;
     private final Consumer<Book> onOpenBook;
     private final Runnable onNavigateToOnlineCatalog;
@@ -56,6 +59,9 @@ public class LibraryPanel extends JPanel {
                         Consumer<Book> onOpenBook,
                         Runnable onNavigateToOnlineCatalog) {
         this.storageService = storageService;
+        this.collectionFilter = new CollectionPicker(this::refreshResults);
+        collectionFilter.getAccessibleContext().setAccessibleName("Фильтр по коллекции");
+        this.collections = new CollectionDialogs(this, storageService, this::refreshBooksGrid);
         this.onOpenBook = onOpenBook;
         this.bookImport = new BookImportDialog(this, new BookImport(storageService::importBookFile),
                 this::refreshBooksGrid, onOpenBook);
@@ -119,7 +125,7 @@ public class LibraryPanel extends JPanel {
         topToolbar.add(leftActions, BorderLayout.WEST);
         topToolbar.add(rightSearch, BorderLayout.EAST);
 
-        filterBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 6));
+        filterBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 6));
         filterBar.setBorder(BorderFactory.createEmptyBorder(0, 22, 10, 22));
         rebuildFilterButtons();
 
@@ -226,6 +232,10 @@ public class LibraryPanel extends JPanel {
         addShelfFilterButton("Читаю сейчас", "READING");
         addShelfFilterButton("Избранное", "FAVORITES");
         addShelfFilterButton("Прочитано", "FINISHED");
+        filterBar.add(collectionFilter);
+        var manage = ModernUiFactory.createFlatButton("Управлять коллекциями", currentTheme);
+        manage.addActionListener(event -> collections.manage(collectionFilter.selectedId()));
+        filterBar.add(manage);
         filterBar.revalidate();
         filterBar.repaint();
     }
@@ -246,7 +256,9 @@ public class LibraryPanel extends JPanel {
     }
 
     public void refreshBooksGrid() {
-        results = storageService.getFilteredBooks(activeShelfFilter, searchField.getText(), activeSortMode);
+        collectionFilter.refresh(storageService.getCollections());
+        results = storageService.getFilteredBooks(activeShelfFilter, searchField.getText(), activeSortMode,
+                collectionFilter.selectedId());
         page = Math.min(page, lastPage());
         renderPage();
     }
@@ -330,6 +342,10 @@ public class LibraryPanel extends JPanel {
         metaLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JProgressBar progressBar = new JProgressBar(0, 100);
+        // Aqua can restart the native animation while capturing a transition of a removed card.
+        progressBar.setUI(new javax.swing.plaf.basic.BasicProgressBarUI());
+        progressBar.setForeground(currentTheme.getAccent());
+        progressBar.setBackground(currentTheme.getSurface());
         progressBar.setValue((int) Math.round(book.getProgressPercent()));
         progressBar.setStringPainted(true);
         progressBar.setFont(ModernUiFactory.uiFont(Font.PLAIN, 11));
@@ -402,7 +418,15 @@ public class LibraryPanel extends JPanel {
                 book.getFilePath(),
                 desc
         );
-        JOptionPane.showMessageDialog(this, message, "Информация о книге", JOptionPane.INFORMATION_MESSAGE);
+        Object[] options = {"Коллекции…", "Закрыть"};
+        var details = new javax.swing.JTextArea(message, 12, 54);
+        details.setEditable(false);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        details.setCaretPosition(0);
+        int choice = JOptionPane.showOptionDialog(this, new JScrollPane(details), "Информация о книге",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
+        if (choice == 0) collections.editMembership(book);
     }
 
     public void promptImportFiles() {

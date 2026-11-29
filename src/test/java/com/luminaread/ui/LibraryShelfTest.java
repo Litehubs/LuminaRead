@@ -21,7 +21,7 @@ class LibraryShelfTest {
         List<Book> books = IntStream.range(0, 3000)
                 .mapToObj(i -> new Book("Book " + i, "Author", "book-" + i, "TXT")).toList();
         var library = new LibraryStorageService() {
-            @Override public List<Book> getFilteredBooks(String filter, String query, String sort) {
+            @Override public List<Book> getFilteredBooks(String filter, String query, String sort, String collectionId) {
                 return books.stream().filter(book -> book.getTitle().contains(query)).toList();
             }
         };

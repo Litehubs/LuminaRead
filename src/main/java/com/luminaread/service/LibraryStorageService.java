@@ -4,6 +4,7 @@ import com.luminaread.config.OpdsCatalogConfig;
 import com.luminaread.config.ReaderDisplayConfig;
 import com.luminaread.config.SettingsJsonRepository;
 import com.luminaread.model.Book;
+import com.luminaread.model.BookCollection;
 import com.luminaread.model.BookContent;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Chapter;
@@ -32,9 +33,12 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 public class LibraryStorageService {
@@ -42,7 +46,7 @@ public class LibraryStorageService {
     private static final long MAX_COVER_BYTES = 64L * 1024 * 1024;
     private static final int MAX_STATE_ENTRIES = 1_000_000;
     private static final Set<Class<?>> STATE_CLASSES = Set.of(
-            PersistentState.class, Book.class, Bookmark.class, Highlight.class, ReaderSettings.class,
+            PersistentState.class, Book.class, BookCollection.class, Bookmark.class, Highlight.class, ReaderSettings.class,
             ReaderDisplayConfig.class, OpdsCatalogConfig.class, ReaderDisplayConfig.TextAlignment.class,
             ReaderDisplayConfig.ReadingMode.class, ReaderSettings.TextAlignment.class,
             ReaderSettings.ReadingMode.class, ArrayList.class, String.class, Enum.class
@@ -66,6 +70,7 @@ public class LibraryStorageService {
     static class PersistentState implements Serializable {
         private static final long serialVersionUID = 1L;
         List<Book> books = new ArrayList<>();
+        List<BookCollection> collections = new ArrayList<>();
         List<Bookmark> bookmarks = new ArrayList<>();
         List<Highlight> highlights = new ArrayList<>();
         ReaderSettings settings = new ReaderSettings();
@@ -93,10 +98,18 @@ public class LibraryStorageService {
                 return thread;
             });
 
-    private record Shelf(List<Book> books, List<Bookmark> bookmarks, List<Highlight> highlights) {}
+    private record Shelf(List<Book> books, List<Bookmark> bookmarks, List<Highlight> highlights,
+                         List<BookCollection> collections) {
+        Set<String> members(String collectionId) {
+            if (collectionId == null) return null;
+            return collections.stream().filter(collection -> collection.id().equals(collectionId))
+                    .findFirst().map(collection -> Set.copyOf(collection.bookIds())).orElse(Set.of());
+        }
+    }
 
     private void publishShelf() {
-        shelf = new Shelf(List.copyOf(state.books), List.copyOf(state.bookmarks), List.copyOf(state.highlights));
+        shelf = new Shelf(List.copyOf(state.books), List.copyOf(state.bookmarks), List.copyOf(state.highlights),
+                List.copyOf(state.collections));
     }
 
     public java.util.concurrent.CompletableFuture<Void> writeAsync(Runnable command) {
@@ -155,6 +168,7 @@ public class LibraryStorageService {
         initDirectories();
         this.state = applyPendingRestore();
         if (state == null) loadState();
+        if (state.collections == null) state.collections = new ArrayList<>();
         var generation = state.progressGeneration;
         if (generation != null && !ProgressStore.validId(generation)) {
             throw new IllegalStateException("Некорректный каталог прогресса в профиле.");
@@ -180,6 +194,8 @@ public class LibraryStorageService {
                 Object obj = readState();
                 if (obj instanceof PersistentState loaded) {
                     this.state = loaded;
+                    if (loaded.collections == null) loaded.collections = new ArrayList<>();
+                    verifyCollections(loaded, loaded.books.stream().map(Book::getId).collect(Collectors.toSet()));
                     if (this.state.settings == null) {
                         this.state.settings = new ReaderSettings();
                     }
@@ -359,9 +375,15 @@ public class LibraryStorageService {
     }
 
     public List<Book> getFilteredBooks(String shelfFilter, String searchQuery, String sortMode) {
-        List<Book> booksSnapshot = shelf.books();
+        return getFilteredBooks(shelfFilter, searchQuery, sortMode, null);
+    }
+
+    public List<Book> getFilteredBooks(String shelfFilter, String searchQuery, String sortMode, String collectionId) {
+        Shelf snapshot = shelf;
+        Set<String> members = snapshot.members(collectionId);
         String q = searchQuery != null ? searchQuery.trim().toLowerCase(Locale.ROOT) : "";
-        List<Book> filtered = booksSnapshot.stream()
+        List<Book> filtered = snapshot.books().stream()
+                .filter(book -> members == null || members.contains(book.getId()))
                 .filter(b -> {
                     if ("READING".equals(shelfFilter)) {
                         return b.getProgressPercent() > 0.1 && !b.isFinished();
@@ -395,6 +417,85 @@ public class LibraryStorageService {
             });
         }
         return filtered;
+    }
+
+    public List<BookCollection> getCollections() {
+        return shelf.collections();
+    }
+
+    public synchronized BookCollection createCollection(String name) {
+        return createCollection(name, List.of());
+    }
+
+    public synchronized BookCollection createCollectionForBook(String name, String bookId) {
+        if (!bookIds.contains(bookId)) throw new IllegalArgumentException("Книга больше недоступна.");
+        return createCollection(name, List.of(bookId));
+    }
+
+    private BookCollection createCollection(String name, List<String> members) {
+        var collection = new BookCollection(UUID.randomUUID().toString(), name, members);
+        requireUniqueName(collection);
+        changeList(state.collections, () -> state.collections.add(collection));
+        return collection;
+    }
+
+    public synchronized void renameCollection(String id, String name) {
+        var old = state.collections.stream().filter(collection -> collection.id().equals(id)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Коллекция больше недоступна."));
+        var renamed = new BookCollection(id, name, old.bookIds());
+        requireUniqueName(renamed);
+        if (!renamed.equals(old)) {
+            int index = state.collections.indexOf(old);
+            changeList(state.collections, () -> state.collections.set(index, renamed));
+        }
+    }
+
+    private void requireUniqueName(BookCollection collection) {
+        if (state.collections.stream().anyMatch(other -> !other.id().equals(collection.id())
+                && other.name().equalsIgnoreCase(collection.name()))) {
+            throw new IllegalArgumentException("Коллекция с таким названием уже есть.");
+        }
+    }
+
+    public synchronized void removeCollection(String id) {
+        changeList(state.collections, () -> state.collections.removeIf(collection -> collection.id().equals(id)));
+    }
+
+    public synchronized void setBookCollections(String bookId, Set<String> selected) {
+        if (!bookIds.contains(bookId)) throw new IllegalArgumentException("Книга больше недоступна.");
+        var available = state.collections.stream().map(BookCollection::id).collect(Collectors.toSet());
+        if (!available.containsAll(selected)) throw new IllegalArgumentException("Одна из коллекций больше недоступна.");
+        var updated = collectionMembership(bookId, selected);
+        if (!state.collections.equals(updated)) changeList(state.collections, () -> {
+            state.collections.clear();
+            state.collections.addAll(updated);
+        });
+    }
+
+    private List<BookCollection> collectionMembership(String bookId, Set<String> selected) {
+        return state.collections.stream().map(collection -> {
+            boolean included = selected.contains(collection.id());
+            if (included == collection.bookIds().contains(bookId)) return collection;
+            var members = new ArrayList<>(collection.bookIds());
+            if (included) members.add(bookId);
+            else members.remove(bookId);
+            return new BookCollection(collection.id(), collection.name(), members);
+        }).toList();
+    }
+
+    static void verifyCollections(PersistentState catalog, Set<String> bookIds) throws IOException {
+        // Older catalogs deserialize the added collections field as null.
+        if (catalog.collections == null) return;
+        var ids = new HashSet<String>();
+        var names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        for (BookCollection collection : catalog.collections) {
+            if (!ProgressStore.validId(collection.id()) || !ids.add(collection.id())
+                    || !names.add(collection.name())
+                    || !bookIds.containsAll(collection.bookIds())
+                    || new HashSet<>(collection.bookIds()).size() != collection.bookIds().size()) {
+                throw new IOException("Некорректные коллекции библиотеки.");
+            }
+        }
     }
 
     public Book importBookFile(File sourceFile, boolean copyToLibraryFolder) throws Exception {
@@ -604,6 +705,8 @@ public class LibraryStorageService {
         if (stored == null) return;
         var bookmarks = new ArrayList<>(state.bookmarks);
         var highlights = new ArrayList<>(state.highlights);
+        var collections = state.collections;
+        state.collections = new ArrayList<>(collectionMembership(stored.getId(), Set.of()));
         state.bookmarks.removeIf(bm -> bm.getBookId().equals(book.getId()));
         state.highlights.removeIf(hl -> hl.getBookId().equals(book.getId()));
         try {
@@ -611,6 +714,7 @@ public class LibraryStorageService {
         } catch (UncheckedIOException | SecurityException ex) {
             state.bookmarks = bookmarks;
             state.highlights = highlights;
+            state.collections = collections;
             throw ex;
         }
         synchronized (progress) {
@@ -694,10 +798,17 @@ public class LibraryStorageService {
                 .collect(Collectors.toList());
     }
 
-    public void exportNotesAndHighlightsToMarkdown(File targetFile) throws Exception {
+    public LibraryNotes findNotes(String query, String collectionId) {
         Shelf snapshot = shelf;
-        byte[] contents = NotesMarkdown.render(snapshot.highlights(), snapshot.bookmarks())
-                .getBytes(StandardCharsets.UTF_8);
+        return LibraryNotes.select(snapshot.bookmarks(), snapshot.highlights(), snapshot.members(collectionId), query);
+    }
+
+    public void exportNotesAndHighlightsToMarkdown(File targetFile) throws Exception {
+        exportNotes(targetFile, findNotes("", null));
+    }
+
+    public void exportNotes(File targetFile, LibraryNotes notes) throws IOException {
+        byte[] contents = NotesMarkdown.render(notes.highlights(), notes.bookmarks()).getBytes(StandardCharsets.UTF_8);
         AtomicFile.write(targetFile.toPath(), output -> output.write(contents));
     }
 }
