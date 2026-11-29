@@ -1,5 +1,6 @@
 package com.luminaread.ui;
 
+import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.util.Json;
 
 import java.util.List;
@@ -33,6 +34,12 @@ record ChapterProgress(String label, String chapterId) {
         progress.put(titleId, label);
         preferences.put(RESUME + titleId, Json.writeStringObject(Map.of(
                 "label", label, "id", chapterId == null ? "" : chapterId)));
+    }
+
+    ChapterUpdates.Progress updatePosition() {
+        String prefix = "Гл. ";
+        String number = label.startsWith(prefix) ? label.substring(prefix.length()) : "";
+        return new ChapterUpdates.Progress(chapterId, number);
     }
 
     <T> T find(List<T> chapters, Function<T, String> id, Function<T, String> number) {

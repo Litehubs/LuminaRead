@@ -5,6 +5,7 @@ import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.IMangaService;
 import com.luminaread.service.YandexAuthService;
+import com.luminaread.service.catalog.ChapterUpdates;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -65,6 +66,7 @@ public class MangaPanel extends JPanel {
     private final JComboBox<String> sourceSelector = new JComboBox<>(new String[]{
             "Все источники", "MangaLib (RU)", "Remanga (RU)", "MangaDex (EN/RU)"
     });
+    private final FavoriteUpdates updates = new FavoriteUpdates(true, this::chapterChecks);
     private final JButton clearHistoryButton = new JButton("Очистить историю");
     private final JComboBox<String> categoryTabs = new JComboBox<>(new String[]{
             "🔥 Популярное сейчас", "⭐ Избранная манга", "🕒 История чтения манги"
@@ -156,6 +158,7 @@ public class MangaPanel extends JPanel {
     }
 
     void cancelViewTransition() {
+        updates.cancel();
         resumeVersion++;
         mainContainer.cancelTransition();
     }
@@ -243,7 +246,16 @@ public class MangaPanel extends JPanel {
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton);
         return new CatalogExploreView("📖 LuminaRead — Манга и манхва", new Color(255, 138, 101),
-                authBtn, filters, searchField, find, gridContainer, statusLabel);
+                authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
+    }
+
+    private List<ChapterUpdates.Title> chapterChecks(String language) {
+        return favoriteManga.values().stream().map(item -> {
+            ChapterProgress saved = ChapterProgress.read(item.id, lastReadChapterMap, readerPrefs);
+            ChapterUpdates.Progress progress = saved == null ? null : saved.updatePosition();
+            return new ChapterUpdates.Title(item.getDisplayTitle() + " · " + item.source,
+                    () -> ChapterUpdates.manga(mangaService.fetchChapters(item), language, progress));
+        }).toList();
     }
 
     private void startSearchFromField() {
@@ -254,6 +266,7 @@ public class MangaPanel extends JPanel {
     private void onCategoryChanged() {
         mangaSearch.cancel();
         int idx = categoryTabs.getSelectedIndex();
+        updates.showInFavorites(idx == 1, !favoriteManga.isEmpty());
         clearHistoryButton.setVisible(idx == 2 && !historyManga.isEmpty());
         if (idx == 0) {
             performSearch(searchField.getText());
@@ -276,8 +289,9 @@ public class MangaPanel extends JPanel {
         backBtn.addActionListener(e -> {
             cancelDetailRequests();
             currentLoadToken.incrementAndGet();
+            if (categoryTabs.getSelectedIndex() == 0) openCatalog();
+            else onCategoryChanged();
             mainContainer.showCard("EXPLORE", this::showSidebar);
-            openCatalog();
         });
 
         favToggleBtn.setFocusPainted(false);
@@ -757,6 +771,7 @@ public class MangaPanel extends JPanel {
 
     private void showMangaDetails(MangaItem item, ChapterProgress resume) {
         if (disposed) return;
+        updates.cancel();
         long version = resumeVersion;
         cancelDetailRequests();
         currentLoadToken.incrementAndGet();

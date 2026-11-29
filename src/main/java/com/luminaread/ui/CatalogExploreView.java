@@ -8,7 +8,7 @@ final class CatalogExploreView extends JPanel {
     private static final Color BACKGROUND = new Color(20, 22, 29);
 
     CatalogExploreView(String title, Color titleColor, JButton authButton, JPanel filters,
-                       JTextField searchField, JButton searchButton, JPanel results, JLabel status) {
+                       JTextField searchField, JButton searchButton, JPanel actions, JPanel results, JLabel status) {
         super(new BorderLayout(0, 14));
         setBackground(BACKGROUND);
         setBorder(new EmptyBorder(18, 22, 18, 22));
@@ -39,6 +39,7 @@ final class CatalogExploreView extends JPanel {
         header.add(filters);
         header.add(Box.createVerticalStrut(8));
         header.add(searchRow);
+        header.add(actions);
 
         results.setBackground(BACKGROUND);
         JScrollPane scroll = new JScrollPane(results);

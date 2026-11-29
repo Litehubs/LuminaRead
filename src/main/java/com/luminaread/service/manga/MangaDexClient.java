@@ -8,14 +8,17 @@ import com.luminaread.util.HtmlSanitizer;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Dedicated API client for MangaDex.
@@ -23,9 +26,10 @@ import java.util.Map;
 public class MangaDexClient {
 
     public static final String MD_SOURCE = "MangaDex";
+    private static final int FEED_PAGE_SIZE = 500;
+    private static final int FEED_WINDOW = 10_000;
 
-    private static final String BROWSER_UA =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+    private static final String USER_AGENT = "LuminaRead (+https://github.com/Litehubs/LuminaRead)";
 
     public List<MangaItem> search(String query) {
         List<MangaItem> list = new ArrayList<>();
@@ -67,47 +71,56 @@ public class MangaDexClient {
     }
 
     public List<MangaChapter> fetchChapters(MangaItem manga) {
-        List<MangaChapter> chapters = new ArrayList<>();
-        if (manga == null) return chapters;
+        if (manga == null) return List.of();
         try {
-            String url = "https://api.mangadex.org/manga/" + manga.id
-                    + "/feed?limit=500&translatedLanguage[]=ru&translatedLanguage[]=en&order[chapter]=asc&includes[]=scanlation_group";
-            String json = httpGet(url);
-            Object root = Json.parse(json);
-            if (!(root instanceof Map) || !(((Map<?, ?>) root).get("data") instanceof List))
-                throw new IOException("Некорректный список глав MangaDex");
-            if (root instanceof Map) {
-                Object data = ((Map<?, ?>) root).get("data");
-                if (data instanceof List) {
-                    for (Object o : (List<?>) data) {
-                        if (!(o instanceof Map)) continue;
-                        Map<?, ?> m = (Map<?, ?>) o;
-                        Object attrs = m.get("attributes");
-                        if (!(attrs instanceof Map)) continue;
-                        Map<?, ?> a = (Map<?, ?>) attrs;
-
-                        String externalUrl = str(a.get("externalUrl"));
-                        if (!externalUrl.isEmpty()) continue;
-
-                        String chId = str(m.get("id"));
-                        String chNum = str(a.get("chapter"));
-                        if (chNum.isEmpty()) chNum = str(a.get("volume"));
-                        String chTitle = str(a.get("title"));
-                        String lang = str(a.get("translatedLanguage"));
-                        if (lang.isEmpty()) lang = "ru";
-
-                        String groupName = extractScanlationGroupName(m.get("relationships"));
-                        if (!groupName.isEmpty()) {
-                            chTitle = chTitle.isEmpty() ? "[" + groupName + "]" : chTitle + " [" + groupName + "]";
-                        }
-                        chapters.add(new MangaChapter(chId, chNum, chTitle, lang, MD_SOURCE));
-                    }
-                }
-            }
-        } catch (Exception ex) {
+            return readFeed(manga.id, this::httpGet);
+        } catch (IOException | IllegalArgumentException ex) {
             throw new IllegalStateException("Не удалось загрузить главы MangaDex", ex);
         }
-        return chapters;
+    }
+
+    static List<MangaChapter> readFeed(String id, ChapterResponse response) throws IOException {
+        List<MangaChapter> chapters = new ArrayList<>();
+        Set<String> ids = new HashSet<>();
+        String url = "https://api.mangadex.org/manga/" + id
+                + "/feed?translatedLanguage[]=ru&translatedLanguage[]=en&order[chapter]=asc&includes[]=scanlation_group";
+        for (int offset = 0; offset < FEED_WINDOW; ) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            int limit = Math.min(FEED_PAGE_SIZE, FEED_WINDOW - offset);
+            Object root = Json.parse(response.get(url + "&limit=" + limit + "&offset=" + offset));
+            if (!(root instanceof Map<?, ?> data) || !(data.get("data") instanceof List<?> page)
+                    || !(data.get("total") instanceof Number total)
+                    || !(data.get("offset") instanceof Number pageOffset) || pageOffset.intValue() != offset
+                    || page.size() > limit || total.longValue() < 0) {
+                throw new IOException("Некорректная страница глав MangaDex");
+            }
+            for (Object item : page) {
+                if (!(item instanceof Map<?, ?> chapter) || !(chapter.get("attributes") instanceof Map<?, ?> attributes)) {
+                    throw new IOException("Некорректная глава MangaDex");
+                }
+                String chapterId = str(chapter.get("id"));
+                if (chapterId.isEmpty() || !ids.add(chapterId)) {
+                    throw new IOException("MangaDex вернул главу с отсутствующим или повторным идентификатором");
+                }
+                if (str(attributes.get("externalUrl")).isEmpty()) {
+                    chapters.add(readChapter(chapterId, attributes, chapter.get("relationships")));
+                }
+            }
+            offset += page.size();
+            if (offset >= total.longValue()) return chapters;
+            if (page.isEmpty()) break;
+        }
+        throw new IOException("MangaDex вернул неполный список глав");
+    }
+
+    private static MangaChapter readChapter(String id, Map<?, ?> attributes, Object relationships) {
+        String number = str(attributes.get("chapter"));
+        if (number.isEmpty()) number = str(attributes.get("volume"));
+        String title = str(attributes.get("title"));
+        String language = str(attributes.get("translatedLanguage"));
+        String group = extractScanlationGroupName(relationships);
+        if (!group.isEmpty()) title = title.isEmpty() ? "[" + group + "]" : title + " [" + group + "]";
+        return new MangaChapter(id, number, title, language, MD_SOURCE);
     }
 
     public List<String> fetchPageUrls(MangaChapter chapter) {
@@ -258,7 +271,8 @@ public class MangaDexClient {
         URL url = URI.create(urlStr).toURL();
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setRequestMethod("GET");
-        conn.setRequestProperty("User-Agent", BROWSER_UA);
+        conn.setInstanceFollowRedirects(false);
+        conn.setRequestProperty("User-Agent", USER_AGENT);
         conn.setRequestProperty("Accept", "application/json");
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(20000);
