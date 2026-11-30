@@ -104,7 +104,7 @@ public class MainWindow extends JFrame {
 
         libraryPanel = new LibraryPanel(
                 storageService,
-                this::openBookInReader,
+                (book, cover) -> openBookInReader(book, cover),
                 () -> switchView(VIEW_CATALOG)
         );
 
@@ -308,6 +308,10 @@ public class MainWindow extends JFrame {
     }
 
     private void switchView(String viewKey, boolean loadCatalog) {
+        switchView(viewKey, loadCatalog, null);
+    }
+
+    private void switchView(String viewKey, boolean loadCatalog, Component source) {
         if (viewKey == null) return;
         int index = VIEWS.indexOf(viewKey);
         if (index < 0) return;
@@ -317,7 +321,8 @@ public class MainWindow extends JFrame {
         }
         var effect = VIEW_READER.equals(viewKey) ? MotionSurface.Effect.OPEN
                 : VIEW_READER.equals(currentView) ? MotionSurface.Effect.CLOSE : MotionSurface.Effect.SLIDE;
-        workspace.change(effect, Integer.compare(index, VIEWS.indexOf(currentView)), () -> showView(viewKey, loadCatalog));
+        workspace.change(effect, Integer.compare(index, VIEWS.indexOf(currentView)), source,
+                () -> showView(viewKey, loadCatalog));
     }
 
     private void showView(String viewKey, boolean loadCatalog) {
@@ -363,9 +368,13 @@ public class MainWindow extends JFrame {
     }
 
     public void openBookInReader(Book book) {
+        openBookInReader(book, null);
+    }
+
+    private void openBookInReader(Book book, Component cover) {
         lastOpenedBook = book.getId();
         readerPanel.openBook(book);
-        switchView(VIEW_READER);
+        switchView(VIEW_READER, true, cover);
     }
 
     private void openSavedPosition(String bookId, ReadingPosition position) {

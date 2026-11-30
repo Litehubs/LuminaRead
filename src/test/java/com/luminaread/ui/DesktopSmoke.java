@@ -98,13 +98,15 @@ public final class DesktopSmoke {
             });
             if (checkFocus[0]) {
                 await(() -> find(find(windows[0], LibraryPanel.class), JTextField.class).isFocusOwner(), "focus search");
-                onEdt(() -> {
-                    var search = find(find(windows[0], LibraryPanel.class), JTextField.class);
-                    search.setText(book.getTitle());
-                    require(search.isFocusOwner(), "Typing in the shelf lost keyboard focus");
-                });
             }
-            onEdt(() -> windows[0].openBookInReader(book));
+            onEdt(() -> {
+                var shelf = find(windows[0], LibraryPanel.class);
+                var search = find(shelf, JTextField.class);
+                search.setText(book.getTitle());
+                if (checkFocus[0]) require(search.isFocusOwner(), "Typing in the shelf lost keyboard focus");
+                windows[0].validate();
+                button(shelf, "Читать").doClick(0);
+            });
             await(() -> {
                 var reader = find(windows[0], ReaderPanel.class);
                 return reader.isShowing() && find(reader, JEditorPane.class).getText().contains("Smoke paragraph");
@@ -497,7 +499,7 @@ public final class DesktopSmoke {
     }
 
     private static Path book(Path dir, String name) throws Exception {
-        return Files.writeString(dir.resolve(name), "Название: " + "Длинное название книги ".repeat(30) + "\n\n"
+        return Files.writeString(dir.resolve(name), "Название: " + name + " " + "Длинное название книги ".repeat(30) + "\n\n"
                 + "Smoke paragraph with words and punctuation. ".repeat(500));
     }
 

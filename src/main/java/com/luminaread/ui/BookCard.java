@@ -2,23 +2,31 @@ package com.luminaread.ui;
 
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.KeyboardFocusManager;
 import java.awt.RenderingHints;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 
 final class BookCard extends JPanel {
+    private static final long HIGHLIGHT_NANOS = 140_000_000;
+
     private final Color focusColor;
     private final Color hoverColor;
+    private final Timer highlightTimer = new Timer(16, event -> advanceHighlight());
     private boolean hovered;
+    private boolean focused;
+    private float highlight;
+    private float highlightFrom;
+    private long highlightStarted;
     private float arrival;
 
     BookCard(int gap, Color focusColor, Color hoverColor) {
@@ -35,10 +43,21 @@ final class BookCard extends JPanel {
             }
         };
         FocusAdapter focus = new FocusAdapter() {
-            @Override public void focusGained(FocusEvent event) { repaint(); }
-            @Override public void focusLost(FocusEvent event) { repaint(); }
+            @Override public void focusGained(FocusEvent event) { focus(true); }
+            @Override public void focusLost(FocusEvent event) {
+                Component next = event.getOppositeComponent();
+                if (next == null || !SwingUtilities.isDescendingFrom(next, BookCard.this)) focus(false);
+            }
         };
         listen(this, mouse, focus);
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) {
+                hovered = false;
+                focused = false;
+                highlightTimer.stop();
+                highlight = 0;
+            }
+        });
     }
 
     private void listen(Component component, MouseAdapter mouse, FocusAdapter focus) {
@@ -52,6 +71,44 @@ final class BookCard extends JPanel {
     private void hover(boolean value) {
         if (hovered == value) return;
         hovered = value;
+        updateHighlight();
+    }
+
+    private void focus(boolean value) {
+        if (focused == value) return;
+        focused = value;
+        updateHighlight();
+    }
+
+    private float targetHighlight() {
+        return hovered || focused ? 1 : 0;
+    }
+
+    private boolean canAnimate() {
+        return isShowing() && !getVisibleRect().isEmpty() && MotionSurface.animationsEnabled(this);
+    }
+
+    private void updateHighlight() {
+        if (canAnimate() && highlight != targetHighlight()) {
+            highlightFrom = highlight;
+            highlightStarted = System.nanoTime();
+            highlightTimer.start();
+        } else {
+            highlightTimer.stop();
+            highlight = targetHighlight();
+        }
+        repaint();
+    }
+
+    private void advanceHighlight() {
+        float progress = Math.min(1, (System.nanoTime() - highlightStarted) / (float) HIGHLIGHT_NANOS);
+        if (progress >= 1 || !canAnimate()) {
+            highlightTimer.stop();
+            highlight = targetHighlight();
+        } else {
+            float remaining = 1 - progress;
+            highlight = highlightFrom + (targetHighlight() - highlightFrom) * (1 - remaining * remaining);
+        }
         repaint();
     }
 
@@ -62,16 +119,16 @@ final class BookCard extends JPanel {
 
     @Override protected void paintComponent(Graphics graphics) {
         super.paintComponent(graphics);
-        if (arrival <= 0 || isPaintingForPrint()) return;
-        graphics.setColor(new Color(hoverColor.getRed(), hoverColor.getGreen(), hoverColor.getBlue(),
-                Math.round(32 * arrival)));
+        if (isPaintingForPrint()) return;
+        float strength = MotionSurface.animationsEnabled(this) ? highlight : targetHighlight();
+        int alpha = Math.round(Math.max(24 * strength, 32 * arrival));
+        if (alpha == 0) return;
+        graphics.setColor(new Color(hoverColor.getRed(), hoverColor.getGreen(), hoverColor.getBlue(), alpha));
         graphics.fillRoundRect(1, 1, getWidth() - 2, getHeight() - 2, 10, 10);
     }
 
     @Override protected void paintBorder(Graphics graphics) {
         super.paintBorder(graphics);
-        var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        boolean focused = focus != null && SwingUtilities.isDescendingFrom(focus, this);
         if ((!hovered && !focused) || isPaintingForPrint()) return;
         Graphics2D outline = (Graphics2D) graphics.create();
         try {

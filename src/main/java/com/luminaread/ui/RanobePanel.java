@@ -308,14 +308,11 @@ public class RanobePanel extends JPanel {
                     if (item.coverUrl == null || item.coverUrl.isEmpty()) return;
                     workers.execute(() -> {
                         Image image = coverLoader.apply(item.coverUrl);
-                        if (image != null) {
-                            Image scaled = image.getScaledInstance(92, 132, Image.SCALE_SMOOTH);
-                            SwingUtilities.invokeLater(() -> {
-                                if (disposed) return;
-                                cover.setText("");
-                                cover.setIcon(new ImageIcon(scaled));
-                            });
-                        }
+                        if (image == null) return;
+                        ImageIcon icon = new ImageIcon(image.getScaledInstance(92, 132, Image.SCALE_SMOOTH));
+                        SwingUtilities.invokeLater(() -> {
+                            if (!disposed) cover.setCover(icon);
+                        });
                     });
                 }, () -> showRanobeDetails(item), removeLabel, remove);
     }

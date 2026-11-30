@@ -738,10 +738,10 @@ public class MangaPanel extends JPanel {
                     if (item.coverUrl == null || item.coverUrl.isEmpty()) return;
                     workers.execute(() -> {
                         BufferedImage image = mangaService.loadImageCached(item.coverUrl);
-                        if (image != null) SwingUtilities.invokeLater(() -> {
-                            if (disposed) return;
-                            cover.setText("");
-                            cover.setIcon(new ImageIcon(createSmoothThumbnail(image, 92, 132)));
+                        if (image == null) return;
+                        ImageIcon icon = new ImageIcon(createSmoothThumbnail(image, 92, 132));
+                        SwingUtilities.invokeLater(() -> {
+                            if (!disposed) cover.setCover(icon);
                         });
                     });
                 }, () -> showMangaDetails(item), removeLabel, remove);

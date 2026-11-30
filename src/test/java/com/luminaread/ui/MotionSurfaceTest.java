@@ -6,6 +6,7 @@ import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Point;
 import java.awt.image.BufferedImage;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -33,6 +34,53 @@ class MotionSurfaceTest {
             assertNotEquals(Color.BLUE.getRGB(), mid);
             assertEquals(Color.BLUE.getRGB(), frameAt(effect, 1, 1).getRGB(32, 32));
         }
+    }
+
+    @Test
+    void openingKeepsTheSelectedCoverInPlaceAsTheShelfFades() {
+        var image = new BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB);
+        var outgoing = new BufferedImage(256, 256, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        var previous = outgoing.createGraphics();
+        try {
+            previous.setColor(Color.RED);
+            previous.fillRect(31, 31, 3, 3);
+
+            var cover = new Point(32, 32);
+            MotionSurface.paintFrame(graphics, MotionSurface.Effect.OPEN, outgoing, 256, 256, 1, null, 0.5);
+            assertEquals(Color.BLACK.getRGB(), image.getRGB(cover.x, cover.y));
+
+            MotionSurface.paintFrame(graphics, MotionSurface.Effect.OPEN, outgoing, 256, 256, 1, cover, 0.5);
+            var blendedCover = new Color(image.getRGB(cover.x, cover.y));
+            assertTrue(blendedCover.getRed() > 0 && blendedCover.getRed() < 255);
+        } finally {
+            previous.dispose();
+            graphics.dispose();
+            outgoing.flush();
+            image.flush();
+        }
+    }
+
+    @Test
+    void descendantsFollowTheirClosestSurfacesMotionPreference() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var workspace = new MotionSurface();
+            var section = new MotionSurface();
+            var card = new JPanel();
+            workspace.add(section);
+            section.add(card);
+
+            workspace.setAnimationsEnabled(true);
+            assertFalse(MotionSurface.animationsEnabled(card));
+
+            section.setAnimationsEnabled(true);
+            assertTrue(MotionSurface.animationsEnabled(card));
+            section.setAnimationsEnabled(false);
+            assertFalse(MotionSurface.animationsEnabled(card));
+
+            section.remove(card);
+            assertFalse(MotionSurface.animationsEnabled(card));
+        });
     }
 
     @Test
@@ -123,7 +171,7 @@ class MotionSurfaceTest {
             graphics.fillRect(0, 0, 64, 64);
             previous.setColor(Color.RED);
             previous.fillRect(0, 0, 64, 64);
-            MotionSurface.paintFrame(graphics, effect, outgoing, 64, 64, direction, progress);
+            MotionSurface.paintFrame(graphics, effect, outgoing, 64, 64, direction, null, progress);
             return image;
         } finally {
             previous.dispose();

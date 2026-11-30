@@ -77,6 +77,7 @@ public final class MotionProbe {
                     new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             for (int i = 0; i < 500 && windows[0].isDisplayable(); i++) Thread.sleep(20);
             if (windows[0].isDisplayable()) throw new AssertionError("Window stayed open");
+            System.out.println("Motion probe passed");
         } finally {
             SwingUtilities.invokeAndWait(() -> {
                 for (Window window : Window.getWindows()) window.dispose();
@@ -138,23 +139,22 @@ public final class MotionProbe {
                 if (target == null) return;
                 try {
                     var bar = ((JScrollPane) scrollField.get(reader)).getVerticalScrollBar();
-                    if (bar.getMaximum() < target.getMaxY()) return;
+                    if (bar.getMaximum() - bar.getVisibleAmount() < target.getY()) return;
                     bar.setValue((int) target.getY());
                     reader.stopActiveFeatures();
-                    moved[0] = true;
+                    moved[0] = book.getTextOffset() >= 100;
                 } catch (IllegalAccessException ex) {
                     throw new AssertionError(ex);
                 }
             });
             if (moved[0]) break;
-            if (i == 199) throw new AssertionError("Initial paragraph was not laid out");
+            if (i == 199) throw new AssertionError("The viewport position was not captured");
             Thread.sleep(20);
         }
-        if (book.getTextOffset() < 100) throw new AssertionError("The viewport position was not captured");
 
         SwingUtilities.invokeAndWait(() -> {
             library.getSettings().setFontSize(29);
-            find(window, ReaderPanel.class).applyTheme(ThemePalette.byId("NIGHT_AMOLED"));
+            find(window, ReaderPanel.class).applyTheme(ThemePalette.byId("AMOLED_DARK"));
         });
         awaitVisibleMarker(window, marker);
         SwingUtilities.invokeAndWait(() -> window.setSize(1080, 730));
