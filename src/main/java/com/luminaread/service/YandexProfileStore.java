@@ -7,6 +7,7 @@ import com.luminaread.util.Json;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Map;
@@ -14,10 +15,19 @@ import java.util.Map;
 record YandexProfileStore(Path path) {
     private static final int MAX_BYTES = 64 * 1024;
 
-    Profile load() throws IOException {
+    enum Credential { NONE, STAGED, SAVED }
+
+    record Saved(Profile profile, Credential credential) {}
+
+    Saved load() throws IOException {
         byte[] bytes;
-        try (var input = Files.newInputStream(path)) {
-            bytes = input.readNBytes(MAX_BYTES + 1);
+        try {
+            var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            if (!attributes.isRegularFile()) throw new IOException("Invalid Yandex profile file");
+            try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                bytes = input.readNBytes(MAX_BYTES + 1);
+            }
         } catch (NoSuchFileException ex) {
             return null;
         }
@@ -36,12 +46,18 @@ record YandexProfileStore(Path path) {
         // Older builds synthesized this address. Its origin is unknown until the next verified login.
         if (!fields.containsKey("version") && email.equals(login + "@yandex.ru")) email = "";
         var profile = new Profile(id, login, field(fields, "displayName"), email);
-        if (!fields.equals(data(profile))) save(profile);
-        return profile;
+        Credential credential = switch (field(fields, "session")) {
+            case "STAGED" -> Credential.STAGED;
+            case "SAVED" -> Credential.SAVED;
+            default -> Credential.NONE;
+        };
+        var saved = new Saved(profile, credential);
+        if (!fields.equals(data(saved))) save(profile, credential);
+        return saved;
     }
 
-    void save(Profile profile) throws IOException {
-        byte[] bytes = Json.writeStringObject(data(profile)).getBytes(StandardCharsets.UTF_8);
+    void save(Profile profile, Credential credential) throws IOException {
+        byte[] bytes = Json.writeStringObject(data(new Saved(profile, credential))).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Профиль Яндекс слишком большой.");
         AtomicFile.write(path, out -> out.write(bytes));
     }
@@ -50,8 +66,9 @@ record YandexProfileStore(Path path) {
         Files.deleteIfExists(path);
     }
 
-    private static Map<String, String> data(Profile profile) {
-        return Map.of("version", "1", "id", profile.id(), "login", profile.login(),
+    private static Map<String, String> data(Saved saved) {
+        Profile profile = saved.profile();
+        return Map.of("version", "1", "session", saved.credential().name(), "id", profile.id(), "login", profile.login(),
                 "displayName", profile.displayName(), "defaultEmail", profile.defaultEmail());
     }
 

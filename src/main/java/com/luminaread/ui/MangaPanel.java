@@ -37,9 +37,9 @@ public class MangaPanel extends JPanel {
     private final AtomicInteger currentLoadToken = new AtomicInteger(0);
     private final PanelWorkers workers = new PanelWorkers(6);
     private volatile boolean disposed;
-    private final Runnable authListener = () -> SwingUtilities.invokeLater(() -> {
-        if (!disposed) updateAuthButtonState();
-    });
+    private final Consumer<YandexAuthService.Account> authListener = account -> {
+        if (!disposed) updateAuthButtonState(account);
+    };
     private final LatestSwingRequest<MangaSearchResult> mangaSearch = new LatestSwingRequest<>();
     private final LatestSwingRequest<ImageIcon> detailCoverRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<List<MangaChapter>> detailChaptersRequest = new LatestSwingRequest<>();
@@ -136,7 +136,7 @@ public class MangaPanel extends JPanel {
         add(mainContainer, BorderLayout.CENTER);
 
         yandexService.addListener(authListener);
-        updateAuthButtonState();
+        updateAuthButtonState(yandexService.account());
 
         if (initialSearch) openCatalog();
     }
@@ -214,15 +214,14 @@ public class MangaPanel extends JPanel {
                 this::onCategoryChanged);
     }
 
-    private void updateAuthButtonState() {
-        var account = yandexService.account();
+    private void updateAuthButtonState(YandexAuthService.Account account) {
         if (account.status() == YandexAuthService.Status.VERIFIED) {
-            authBtn.setText("🟡 " + account.description());
+            authBtn.setText("🟡 " + account.profile().title());
             authBtn.setBackground(new Color(255, 214, 0));
             authBtn.setForeground(new Color(20, 20, 20));
         } else {
             authBtn.setText(account.status() == YandexAuthService.Status.SAVED
-                    ? "🟡 Подтвердить вход" : "🟡 Войти через Яндекс ID");
+                    ? "🟡 Войти снова" : "🟡 Войти через Яндекс ID");
             authBtn.setBackground(new Color(55, 60, 75));
             authBtn.setForeground(new Color(230, 235, 245));
         }
@@ -230,7 +229,6 @@ public class MangaPanel extends JPanel {
 
     private JPanel buildExploreView() {
         authBtn.addActionListener(e -> showAuthDialog());
-        updateAuthButtonState();
         categoryTabs.addActionListener(e -> onCategoryChanged());
         sourceSelector.addActionListener(e -> {
             if (categoryTabs.getSelectedIndex() == 0) performSearch(searchField.getText());

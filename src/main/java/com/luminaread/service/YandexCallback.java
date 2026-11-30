@@ -54,10 +54,10 @@ public final class YandexCallback implements AutoCloseable {
         try {
             return result.get(5, TimeUnit.MINUTES);
         } catch (TimeoutException ex) {
-            throw new IOException("Яндекс не вернул код за пять минут. Начните вход заново.", ex);
+            throw new YandexAuthException(YandexAuthException.Reason.CALLBACK_TIMEOUT, ex);
         } catch (ExecutionException ex) {
             if (ex.getCause() instanceof IOException error) throw error;
-            throw new IOException("Не удалось завершить вход через Яндекс ID.", ex.getCause());
+            throw new YandexAuthException(YandexAuthException.Reason.CALLBACK, ex.getCause());
         }
     }
 
@@ -110,7 +110,11 @@ public final class YandexCallback implements AutoCloseable {
             } finally {
                 if (acceptedCode != null) result.complete(acceptedCode);
                 else if ("access_denied".equals(acceptedError)) result.cancel(false);
-                else if (acceptedError != null) result.completeExceptionally(new IOException("Вход не подтверждён в Яндексе."));
+                else if (acceptedError != null) {
+                    var reason = "unauthorized_client".equals(acceptedError)
+                            ? YandexAuthException.Reason.CONFIGURATION : YandexAuthException.Reason.PROVIDER;
+                    result.completeExceptionally(new YandexAuthException(reason));
+                }
             }
         }
     }
