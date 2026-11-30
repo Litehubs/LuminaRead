@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -218,20 +219,115 @@ final class YandexBrowserFlowTest {
         }
     }
 
-    private static final class TestVault implements YandexSessions {
+    @Test void logoutClearsTheVaultEvenWhenTheProfileCannotBeRead(@TempDir Path home) throws Exception {
+        Path profile = home.resolve("profile.json");
+        for (boolean malformed : List.of(false, true)) {
+            if (malformed) Files.writeString(profile, "{broken");
+            var vault = new TestVault();
+            vault.saved = new YandexSessions.Saved("prior-session", Instant.now().plusSeconds(300));
+            var service = new YandexAuthService(() -> new YandexOAuth("client"),
+                    () -> new YandexProfileStore(profile), () -> vault, uri -> fail("Logout opened the browser"), 0);
+            service.logout();
+            assertNull(vault.saved);
+            assertFalse(Files.exists(profile));
+        }
+    }
+
+    @Test void reportsWhenTheLoginHasAlreadyStartedSaving(@TempDir Path home) throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var vault = new TestVault() {
+            @Override public void save(String clientId, Saved session) throws IOException {
+                entered.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Save not released");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(ex);
+                }
+                super.save(clientId, session);
+            }
+        };
+        try (var provider = new Provider()) {
+            provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":3600}";
+            var service = provider.service(home.resolve("profile.json"), vault, provider::openBrowser);
+            var login = service.beginLogin(true);
+            var worker = Executors.newSingleThreadExecutor();
+            try {
+                var result = worker.submit(login::run);
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                assertFalse(login.cancel());
+                release.countDown();
+                assertEquals("verified-id", result.get(5, TimeUnit.SECONDS).id());
+                service.logout();
+                assertNull(vault.saved);
+            } finally {
+                release.countDown();
+                worker.shutdownNow();
+            }
+        }
+    }
+
+    @Test void logoutCanBeRetriedWhenTheSavedCredentialStoreIsUnavailable(@TempDir Path home) throws Exception {
+        Path profile = home.resolve("profile.json");
+        new YandexProfileStore(profile).save(new YandexAuthService.Profile("verified-id", "verified", "", ""),
+                YandexProfileStore.Credential.SAVED);
+        var vault = new TestVault();
+        vault.saved = new YandexSessions.Saved("locked-session", Instant.now().plusSeconds(300));
+        vault.available = false;
+        var service = new YandexAuthService(() -> new YandexOAuth("client"),
+                () -> new YandexProfileStore(profile), () -> vault, uri -> fail("Logout opened the browser"), 0);
+        var failure = assertThrows(YandexAuthException.class, service::logout);
+        assertEquals(YandexAuthException.Reason.STORE_DELETE, failure.reason());
+        assertTrue(Files.exists(profile));
+        assertNotNull(vault.saved);
+        vault.available = true;
+        service.logout();
+        assertNull(vault.saved);
+        assertFalse(Files.exists(profile));
+    }
+
+    @Test void expiryWhileSavingDoesNotPublishAVerifiedAccount(@TempDir Path home) throws Exception {
+        var vault = new TestVault() {
+            @Override public void save(String clientId, Saved session) throws IOException {
+                super.save(clientId, session);
+                long delay = Duration.between(Instant.now(), session.expiresAt()).toMillis();
+                try {
+                    Thread.sleep(Math.max(0, delay) + 20);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(ex);
+                }
+            }
+        };
+        try (var provider = new Provider()) {
+            provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":1}";
+            var service = provider.service(home.resolve("profile.json"), vault, provider::openBrowser);
+            var failure = assertThrows(YandexAuthException.class, () -> service.beginLogin(true).run());
+            assertEquals(YandexAuthException.Reason.REAUTH_REQUIRED, failure.reason());
+            assertNotEquals(YandexAuthService.Status.VERIFIED, service.account().status());
+            assertNull(vault.saved);
+        }
+    }
+
+    private static class TestVault implements YandexSessions {
         final CountDownLatch removed = new CountDownLatch(1);
         volatile Saved saved;
         boolean failSave;
+        volatile boolean available = true;
 
-        @Override public boolean available() { return true; }
-        @Override public Saved load(String clientId) { return saved; }
+        @Override public boolean available() { return available; }
+        @Override public Saved load(String clientId) { return available ? saved : null; }
         @Override public void save(String clientId, Saved session) throws IOException {
             if (failSave) throw new IOException("Simulated vault failure");
             saved = session;
         }
-        @Override public void delete() {
+        @Override public boolean delete() {
+            if (!available) return false;
+            boolean hadSession = saved != null;
             saved = null;
-            removed.countDown();
+            if (hadSession) removed.countDown();
+            return true;
         }
     }
 

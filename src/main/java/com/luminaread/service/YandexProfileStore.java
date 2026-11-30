@@ -17,9 +17,9 @@ record YandexProfileStore(Path path) {
 
     enum Credential { NONE, STAGED, SAVED }
 
-    record Saved(Profile profile, Credential credential) {}
+    record SavedProfile(Profile profile, Credential credential) {}
 
-    Saved load() throws IOException {
+    SavedProfile load() throws IOException {
         byte[] bytes;
         try {
             var attributes = Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class,
@@ -37,10 +37,7 @@ record YandexProfileStore(Path path) {
         }
 
         String id = field(fields, "id");
-        if (id.isBlank()) {
-            delete();
-            return null;
-        }
+        if (id.isBlank()) throw new IOException("Saved Yandex profile has no account ID");
         String login = field(fields, "login");
         String email = field(fields, "defaultEmail");
         // Older builds synthesized this address. Its origin is unknown until the next verified login.
@@ -49,15 +46,16 @@ record YandexProfileStore(Path path) {
         Credential credential = switch (field(fields, "session")) {
             case "STAGED" -> Credential.STAGED;
             case "SAVED" -> Credential.SAVED;
-            default -> Credential.NONE;
+            case "", "NONE" -> Credential.NONE;
+            default -> throw new IOException("Invalid saved Yandex session marker");
         };
-        var saved = new Saved(profile, credential);
+        var saved = new SavedProfile(profile, credential);
         if (!fields.equals(data(saved))) save(profile, credential);
         return saved;
     }
 
     void save(Profile profile, Credential credential) throws IOException {
-        byte[] bytes = Json.writeStringObject(data(new Saved(profile, credential))).getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = Json.writeStringObject(data(new SavedProfile(profile, credential))).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Профиль Яндекс слишком большой.");
         AtomicFile.write(path, out -> out.write(bytes));
     }
@@ -66,7 +64,7 @@ record YandexProfileStore(Path path) {
         Files.deleteIfExists(path);
     }
 
-    private static Map<String, String> data(Saved saved) {
+    private static Map<String, String> data(SavedProfile saved) {
         Profile profile = saved.profile();
         return Map.of("version", "1", "session", saved.credential().name(), "id", profile.id(), "login", profile.login(),
                 "displayName", profile.displayName(), "defaultEmail", profile.defaultEmail());

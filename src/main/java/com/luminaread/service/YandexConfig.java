@@ -1,11 +1,14 @@
 package com.luminaread.service;
 
+import com.luminaread.util.BoundedInput;
+
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.util.Properties;
 import java.util.logging.Logger;
@@ -26,9 +29,16 @@ final class YandexConfig {
         id = System.getenv("YANDEX_CLIENT_ID");
         if (id != null && !id.isBlank()) return id.strip();
 
-        try (InputStream input = Files.newInputStream(dir.resolve("auth.properties"))) {
-            id = readClientId(input);
-            if (!id.isBlank()) return id;
+        Path config = dir.resolve("auth.properties");
+        try {
+            if (!Files.readAttributes(config, java.nio.file.attribute.BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS).isRegularFile()) {
+                throw new IOException("Invalid Yandex settings file");
+            }
+            try (InputStream input = Files.newInputStream(config, LinkOption.NOFOLLOW_LINKS)) {
+                id = readClientId(input);
+                if (!id.isBlank()) return id;
+            }
         } catch (NoSuchFileException expected) {
             // Fall back to the bundled public client ID.
         } catch (IOException | IllegalArgumentException | SecurityException ex) {
@@ -45,7 +55,8 @@ final class YandexConfig {
 
     private static String readClientId(InputStream input) throws IOException {
         var properties = new Properties();
-        properties.load(new InputStreamReader(input, StandardCharsets.UTF_8));
+        String content = new String(BoundedInput.read(input, 16 * 1024), StandardCharsets.UTF_8);
+        properties.load(new StringReader(content));
         return properties.getProperty("yandex.client.id", "").strip();
     }
 }
