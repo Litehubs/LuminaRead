@@ -27,6 +27,7 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.io.File;
 import java.util.List;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 public class LibraryPanel extends JPanel {
@@ -34,7 +35,7 @@ public class LibraryPanel extends JPanel {
     private final CollectionPicker collectionFilter;
     private final CollectionDialogs collections;
     private final LibraryStorageService storageService;
-    private final Consumer<Book> onOpenBook;
+    private final BiConsumer<Book, Component> onOpenBook;
     private final Runnable onNavigateToOnlineCatalog;
 
     private String activeShelfFilter = "ALL";
@@ -58,13 +59,18 @@ public class LibraryPanel extends JPanel {
     public LibraryPanel(LibraryStorageService storageService,
                         Consumer<Book> onOpenBook,
                         Runnable onNavigateToOnlineCatalog) {
+        this(storageService, (book, origin) -> onOpenBook.accept(book), onNavigateToOnlineCatalog);
+    }
+
+    LibraryPanel(LibraryStorageService storageService, BiConsumer<Book, Component> onOpenBook,
+                 Runnable onNavigateToOnlineCatalog) {
         this.storageService = storageService;
         this.collectionFilter = new CollectionPicker(this::refreshResults);
         collectionFilter.getAccessibleContext().setAccessibleName("Фильтр по коллекции");
         this.collections = new CollectionDialogs(this, storageService, this::refreshBooksGrid);
         this.onOpenBook = onOpenBook;
         this.bookImport = new BookImportDialog(this, new BookImport(storageService::importBookFile),
-                this::refreshBooksGrid, onOpenBook);
+                this::refreshBooksGrid, book -> onOpenBook.accept(book, null));
         this.onNavigateToOnlineCatalog = onNavigateToOnlineCatalog;
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
@@ -360,7 +366,7 @@ public class LibraryPanel extends JPanel {
         JButton readBtn = ModernUiFactory.createPrimaryButton(
                 book.getProgressPercent() > 0.5 ? "Продолжить чтение" : "Читать", currentTheme);
         readButtons.put(book.getId(), readBtn);
-        readBtn.addActionListener(e -> onOpenBook.accept(book));
+        readBtn.addActionListener(e -> onOpenBook.accept(book, coverLabel));
 
         JButton favBtn = ModernUiFactory.createFlatButton(
                 book.isFavorite() ? "В избранном" : "В избранное", currentTheme);

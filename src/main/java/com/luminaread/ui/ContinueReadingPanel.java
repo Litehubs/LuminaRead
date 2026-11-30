@@ -103,7 +103,7 @@ final class ContinueReadingPanel extends JPanel {
     }
 
     private JPanel card(Entry entry, Consumer<String> open) {
-        JPanel card = new JPanel(new BorderLayout(16, 4));
+        BookCard card = new BookCard(16, theme.getTextPrimary(), theme.getTextSecondary());
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.setBackground(theme.getCardBackground());
         card.setBorder(BorderFactory.createCompoundBorder(
@@ -122,6 +122,7 @@ final class ContinueReadingPanel extends JPanel {
         action.addActionListener(event -> open.accept(entry.id()));
         card.add(action, BorderLayout.EAST);
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
+        card.trackInteraction();
         if (firstAction == null) firstAction = action;
         return card;
     }

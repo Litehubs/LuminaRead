@@ -11,21 +11,20 @@ final class CatalogCard {
 
     static JPanel create(String titleText, String badgeText, String description, int descriptionLimit,
                          Color badgeColor, String actionText, Color actionColor,
-                         Consumer<JLabel> loadCover, Runnable open) {
+                         Consumer<CoverLabel> loadCover, Runnable open) {
         return create(titleText, badgeText, description, descriptionLimit, badgeColor, actionText,
                 actionColor, loadCover, open, null, null);
     }
 
     static JPanel create(String titleText, String badgeText, String description, int descriptionLimit,
                          Color badgeColor, String actionText, Color actionColor,
-                         Consumer<JLabel> loadCover, Runnable open, String removeLabel, Runnable remove) {
+                         Consumer<CoverLabel> loadCover, Runnable open, String removeLabel, Runnable remove) {
         BookCard card = new BookCard(12, Color.WHITE, new Color(175, 182, 198));
         card.setBackground(new Color(31, 34, 45));
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(new Color(50, 55, 72), 1, true), new EmptyBorder(10, 10, 10, 10)));
-        JLabel cover = new JLabel("Обложка", SwingConstants.CENTER);
+        CoverLabel cover = new CoverLabel("Обложка");
         cover.setPreferredSize(new Dimension(92, 132));
-        cover.setOpaque(true);
         cover.setBackground(new Color(22, 24, 32));
         cover.setForeground(new Color(120, 125, 140));
         loadCover.accept(cover);

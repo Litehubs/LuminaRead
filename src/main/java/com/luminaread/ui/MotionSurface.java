@@ -1,12 +1,17 @@
 package com.luminaread.ui;
 
+import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.AlphaComposite;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 
@@ -32,9 +37,14 @@ class MotionSurface extends JPanel {
     private boolean animationsEnabled;
     private Frame frame;
 
-    private record Frame(BufferedImage image, int width, int height, Effect effect, int direction, long startedAt) {}
+    private record Frame(BufferedImage image, int width, int height, Effect effect, int direction,
+                         Point origin, long startedAt) {}
 
     void change(Effect effect, int direction, Runnable update) {
+        change(effect, direction, null, update);
+    }
+
+    void change(Effect effect, int direction, Component source, Runnable update) {
         boolean replacing = frame != null && sameSize(frame.width(), frame.height())
                 && elapsed() < frame.effect().durationNanos;
         cancelTransition();
@@ -52,13 +62,14 @@ class MotionSurface extends JPanel {
             return;
         }
 
+        Point origin = effect == Effect.OPEN ? visibleCenter(source) : null;
         long started = TRACE ? System.nanoTime() : 0;
         BufferedImage snapshot = capture(width, height);
         if (TRACE) logTiming("snapshot", effect, started);
         try {
             update.run();
             if (frame == null && animationsEnabled && isShowing() && sameSize(width, height)) {
-                frame = new Frame(snapshot, width, height, effect, direction, System.nanoTime());
+                frame = new Frame(snapshot, width, height, effect, direction, origin, System.nanoTime());
                 timer.restart();
                 repaint();
                 return;
@@ -67,6 +78,14 @@ class MotionSurface extends JPanel {
             if (frame == null || frame.image() != snapshot) snapshot.flush();
             if (TRACE) logTiming("transition", effect, started);
         }
+    }
+
+    private Point visibleCenter(Component component) {
+        if (!(component instanceof JComponent source) || !source.isShowing()
+                || !SwingUtilities.isDescendingFrom(source, this)) return null;
+        Rectangle visible = source.getVisibleRect();
+        if (visible.isEmpty()) return null;
+        return SwingUtilities.convertPoint(source, visible.x + visible.width / 2, visible.y + visible.height / 2, this);
     }
 
     private BufferedImage capture(int width, int height) {
@@ -87,6 +106,13 @@ class MotionSurface extends JPanel {
     void setAnimationsEnabled(boolean enabled) {
         animationsEnabled = enabled;
         if (!enabled) cancelTransition();
+    }
+
+    static boolean animationsEnabled(Component component) {
+        for (Component ancestor = component; ancestor != null; ancestor = ancestor.getParent()) {
+            if (ancestor instanceof MotionSurface surface) return surface.animationsEnabled;
+        }
+        return false;
     }
 
     void cancelTransition() {
@@ -136,7 +162,8 @@ class MotionSurface extends JPanel {
             overlay.setRenderingHint(RenderingHints.KEY_INTERPOLATION, highDpi
                     ? RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR
                     : RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            paintFrame(overlay, frame.effect(), frame.image(), frame.width(), frame.height(), frame.direction(), progress);
+            paintFrame(overlay, frame.effect(), frame.image(), frame.width(), frame.height(), frame.direction(),
+                    frame.origin(), progress);
         } finally {
             overlay.dispose();
             if (TRACE) logTiming("paint", frame.effect(), started);
@@ -149,7 +176,7 @@ class MotionSurface extends JPanel {
 
     // The previous view is composited over the destination. There are no live component transforms.
     static void paintFrame(Graphics2D g, Effect effect, BufferedImage image, int width, int height,
-                           int direction, double progress) {
+                           int direction, Point origin, double progress) {
         if (progress >= 1) return;
         int x = 0;
         int y = 0;
@@ -175,8 +202,10 @@ class MotionSurface extends JPanel {
             double scale = 1 + (effect == Effect.OPEN ? 0.07 : -0.07) * progress;
             drawWidth = (int) Math.round(width * scale);
             drawHeight = (int) Math.round(height * scale);
-            x = (width - drawWidth) / 2;
-            y = (height - drawHeight) / 2;
+            double anchorX = origin == null ? 0.5 : origin.x / (double) width;
+            double anchorY = origin == null ? 0.5 : origin.y / (double) height;
+            x = (int) Math.round((width - drawWidth) * anchorX);
+            y = (int) Math.round((height - drawHeight) * anchorY);
         }
         g.setComposite(AlphaComposite.SrcOver.derive((float) (1 - progress)));
         g.drawImage(image, x, y, drawWidth, drawHeight, null);
