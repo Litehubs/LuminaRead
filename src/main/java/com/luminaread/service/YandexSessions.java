@@ -31,7 +31,8 @@ interface YandexSessions {
     boolean available();
     Saved load(String clientId) throws IOException;
     void save(String clientId, Saved saved) throws IOException;
-    void delete() throws IOException;
+    /** Returns false when the system vault cannot be invoked. */
+    boolean delete() throws IOException;
 
     static YandexSessions system(Path profileDir) {
         String slot = fingerprint(profileDir.toAbsolutePath().normalize().toString());
@@ -72,8 +73,10 @@ interface YandexSessions {
                 vault.write(Base64.getUrlEncoder().withoutPadding().encodeToString(data.getBytes(StandardCharsets.US_ASCII)));
             }
 
-            @Override public void delete() throws IOException {
-                if (available()) vault.remove();
+            @Override public boolean delete() throws IOException {
+                if (!available()) return false;
+                vault.remove();
+                return true;
             }
         };
     }

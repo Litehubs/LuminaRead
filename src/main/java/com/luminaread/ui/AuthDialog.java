@@ -168,6 +168,7 @@ final class AuthDialog extends JDialog {
     private void signIn() {
         Login attempt = auth.beginLogin(remember.isSelected());
         login = attempt;
+        cancel.setEnabled(true);
         busy = true;
         status.setText("Ожидание входа в браузере…");
         showAccount(auth.account());
@@ -210,9 +211,13 @@ final class AuthDialog extends JDialog {
     }
 
     @Override public void dispose() {
+        if (login != null && !login.cancel()) {
+            cancel.setEnabled(false);
+            status.setText("Завершаю сохранение входа…");
+            return;
+        }
         auth.removeListener(accountListener);
         if (login != null) {
-            login.cancel();
             login = null;
             request.cancel();
         }

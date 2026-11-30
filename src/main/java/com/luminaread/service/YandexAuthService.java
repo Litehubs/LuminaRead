@@ -4,7 +4,6 @@ import com.luminaread.util.SystemBrowser;
 
 import java.awt.EventQueue;
 import java.io.IOException;
-import java.net.BindException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -107,14 +106,14 @@ public final class YandexAuthService {
     private final YandexAccountStore store;
     private final Browser browser;
     private final int callbackPort;
-    private final CompletableFuture<Void> ready;
+    private final CompletableFuture<Void> profileLoaded;
     private final CopyOnWriteArrayList<Consumer<Account>> listeners = new CopyOnWriteArrayList<>();
     private volatile Account account = SIGNED_OUT;
     private volatile YandexAuthException restoreError;
 
     // Accessed only on STATE.
     private Login pending;
-    private YandexCallback callback;
+    private YandexBrowserLogin browserLogin;
     private Future<?> restoreTask;
     private long restoreVersion;
     private Future<?> expiry;
@@ -129,10 +128,10 @@ public final class YandexAuthService {
         this.store = new YandexAccountStore(profiles, sessions);
         this.browser = browser;
         this.callbackPort = callbackPort;
-        ready = CompletableFuture.runAsync(this::restore, STATE);
+        profileLoaded = CompletableFuture.runAsync(this::loadSavedProfile, STATE);
     }
 
-    private void restore() {
+    private void loadSavedProfile() {
         try {
             var saved = store.load();
             if (saved == null) return;
@@ -140,8 +139,8 @@ public final class YandexAuthService {
             publish(new Account(Status.SAVED, profile));
             long version = restoreVersion;
             switch (saved.credential()) {
-                case SAVED -> restoreTask = RESTORE.submit(() -> restoreSession(profile, version));
-                case STAGED -> forgetSession(profile, version);
+                case SAVED -> restoreTask = RESTORE.submit(() -> restoreSavedSession(profile, version));
+                case STAGED -> forgetRestoredSession(profile, version);
                 case NONE -> { }
             }
         } catch (YandexAuthException ex) {
@@ -150,27 +149,31 @@ public final class YandexAuthService {
         }
     }
 
-    private void restoreSession(Profile saved, long version) {
+    private void restoreSavedSession(Profile saved, long version) {
         try {
             if (Thread.currentThread().isInterrupted()) return;
             YandexOAuth provider = oauth.get();
             var session = store.readSession(provider.clientId());
             if (session == null) return;
             if (!session.expiresAt().isAfter(Instant.now())) {
-                forgetSession(saved, version);
+                forgetRestoredSession(saved, version);
                 return;
             }
             Profile profile = provider.validate(session.token());
             if (!profile.id().equals(saved.id())) {
-                forgetSession(saved, version);
+                forgetRestoredSession(saved, version);
                 return;
             }
             STATE.execute(() -> {
-                if (version != restoreVersion || !session.expiresAt().isAfter(Instant.now())) return;
-                verifyAccount(profile, Remember.SESSION, session.expiresAt());
+                if (version != restoreVersion) return;
+                if (session.expiresAt().isAfter(Instant.now())) {
+                    verifyAccount(profile, Remember.SESSION, session.expiresAt());
+                } else {
+                    forgetSession(saved);
+                }
             });
         } catch (YandexAuthException ex) {
-            if (ex.reason() == REAUTH_REQUIRED) forgetSession(saved, version);
+            if (ex.reason() == REAUTH_REQUIRED) forgetRestoredSession(saved, version);
             else report("Unable to verify saved Yandex session", ex);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
@@ -179,7 +182,7 @@ public final class YandexAuthService {
         }
     }
 
-    private void forgetSession(Profile profile, long version) {
+    private void forgetRestoredSession(Profile profile, long version) {
         STATE.execute(() -> {
             if (version == restoreVersion) forgetSession(profile);
         });
@@ -201,8 +204,9 @@ public final class YandexAuthService {
         }
     }
 
+    /** Completes after the initial profile read. A saved token is verified asynchronously. */
     public CompletionStage<Void> ready() {
-        return ready.thenRun(() -> {
+        return profileLoaded.thenRun(() -> {
             var failure = restoreError;
             if (failure != null) throw new CompletionException(failure);
         });
@@ -253,26 +257,16 @@ public final class YandexAuthService {
         return attempt;
     }
 
-    private record BrowserFlow(YandexOAuth oauth, YandexPkce pkce, YandexCallback callback, URI redirect) {}
-
-    private BrowserFlow start(Login attempt) throws IOException {
+    private YandexBrowserLogin openCallback(Login attempt) throws IOException {
         requirePending(attempt);
         YandexOAuth provider;
-        YandexPkce pkce;
         try {
             provider = oauth.get();
-            pkce = provider.newPkce();
         } catch (IllegalArgumentException | SecurityException ex) {
             throw new YandexAuthException(CONFIGURATION, ex);
         }
-        try {
-            callback = YandexCallback.open(callbackPort);
-        } catch (BindException ex) {
-            throw new YandexAuthException(CALLBACK_BUSY, ex);
-        } catch (IOException | SecurityException ex) {
-            throw new YandexAuthException(CALLBACK, ex);
-        }
-        return new BrowserFlow(provider, pkce, callback, callback.redirectUri());
+        browserLogin = YandexBrowserLogin.open(provider, callbackPort);
+        return browserLogin;
     }
 
     private void requirePending(Login attempt) {
@@ -280,10 +274,10 @@ public final class YandexAuthService {
     }
 
     private void closeCallback(Login attempt) {
-        if (pending != attempt || callback == null) return;
-        YandexCallback server = callback;
-        callback = null;
-        server.close();
+        if (pending != attempt || browserLogin == null) return;
+        YandexBrowserLogin flow = browserLogin;
+        browserLogin = null;
+        flow.close();
     }
 
     private void retire(Login attempt) {
@@ -295,25 +289,36 @@ public final class YandexAuthService {
     private void cancelPending() {
         if (pending == null) return;
         Login attempt = pending;
-        attempt.interrupt();
+        attempt.cancelIfPending();
         retire(attempt);
     }
 
-    private Profile finish(Login attempt, YandexOAuth provider, YandexOAuth.Session session) throws IOException {
+    private Profile completeLogin(Login attempt, String clientId, YandexOAuth.Session session) throws IOException {
         requirePending(attempt);
+        if (expired(session.expiresAt())) throw new YandexAuthException(REAUTH_REQUIRED);
         attempt.commit();
         Profile profile = session.profile();
         Remember remember = Remember.NONE;
         try {
-            if (attempt.remember) remember = store.remember(provider.clientId(), session);
+            if (attempt.rememberSession) remember = store.remember(clientId, session);
             else store.clear();
         } catch (IOException ex) {
             updateRememberAfterFailure();
             throw ex;
         }
         restoreError = null;
+        if (expired(session.expiresAt())) {
+            clearExpiry();
+            if (store.hasCredential()) forgetSession(profile);
+            publish(remember == Remember.NONE ? SIGNED_OUT : new Account(Status.SAVED, profile));
+            throw new YandexAuthException(REAUTH_REQUIRED);
+        }
         verifyAccount(profile, remember, session.expiresAt());
         return profile;
+    }
+
+    private static boolean expired(Instant deadline) {
+        return !Instant.EPOCH.equals(deadline) && !deadline.isAfter(Instant.now());
     }
 
     private void verifyAccount(Profile profile, Remember remember, Instant until) {
@@ -387,31 +392,26 @@ public final class YandexAuthService {
         private enum Phase { NEW, RUNNING, COMMITTING, CANCELLED, DONE }
 
         private final YandexAuthService auth;
-        private final boolean remember;
+        private final boolean rememberSession;
         private Phase phase = Phase.NEW;
         private Thread worker;
 
         private Login(YandexAuthService auth, boolean remember) {
             this.auth = auth;
-            this.remember = remember;
+            this.rememberSession = remember;
         }
 
         /** @throws CancellationException if this attempt was cancelled, superseded or already used */
         public Profile run() throws IOException, InterruptedException {
             claim();
             try {
-                BrowserFlow flow = onState(() -> auth.start(this));
+                var flow = onState(() -> auth.openCallback(this));
                 checkCancelled();
-                try {
-                    auth.browser.open(flow.pkce().authorizationUri(flow.redirect(), flow.callback().state()));
-                } catch (IOException | SecurityException ex) {
-                    throw new YandexAuthException(BROWSER, ex);
-                }
-                String code = flow.callback().awaitCode();
+                String code = flow.awaitCode(auth.browser);
                 STATE.execute(() -> auth.closeCallback(this));
                 checkCancelled();
-                YandexOAuth.Session session = flow.oauth().exchange(code, flow.pkce().verifier(), flow.redirect());
-                return onState(() -> auth.finish(this, flow.oauth(), session));
+                var session = flow.exchange(code);
+                return onState(() -> auth.completeLogin(this, flow.clientId(), session));
             } catch (CancellationException ex) {
                 throw cancelled();
             } catch (IOException | InterruptedException ex) {
@@ -423,9 +423,11 @@ public final class YandexAuthService {
             }
         }
 
-        public void cancel() {
-            interrupt();
+        /** Returns false when credential publication has already begun. */
+        public boolean cancel() {
+            if (!cancelIfPending()) return false;
             STATE.execute(() -> auth.retire(this));
+            return true;
         }
 
         private synchronized void claim() {
@@ -439,10 +441,13 @@ public final class YandexAuthService {
             phase = Phase.COMMITTING;
         }
 
-        private synchronized void interrupt() {
-            if (phase != Phase.NEW && phase != Phase.RUNNING) return;
-            phase = Phase.CANCELLED;
-            if (worker != null && worker != Thread.currentThread()) worker.interrupt();
+        private synchronized boolean cancelIfPending() {
+            if (phase == Phase.COMMITTING) return false;
+            if (phase == Phase.NEW || phase == Phase.RUNNING) {
+                phase = Phase.CANCELLED;
+                if (worker != null && worker != Thread.currentThread()) worker.interrupt();
+            }
+            return true;
         }
 
         private synchronized boolean isRunning() {

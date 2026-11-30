@@ -2,6 +2,7 @@ package com.luminaread.service;
 
 import com.luminaread.service.YandexAuthService.Profile;
 import com.luminaread.service.YandexAuthService.Remember;
+import com.luminaread.service.YandexProfileStore.Credential;
 
 import java.io.IOException;
 import java.time.Instant;
@@ -10,24 +11,27 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import static com.luminaread.service.YandexAuthException.Reason.*;
-import static com.luminaread.service.YandexProfileStore.Credential.*;
 
 /** Coordinates the profile file and secure vault. State changes run on the auth executor. */
 final class YandexAccountStore {
     private static final Logger LOG = Logger.getLogger(YandexAccountStore.class.getName());
     private final Supplier<YandexProfileStore> profiles;
     private final Supplier<YandexSessions> sessions;
-    private boolean hasCredential;
+    private enum CredentialState { UNKNOWN, NONE, PRESENT }
+
+    private CredentialState credential = CredentialState.UNKNOWN;
 
     YandexAccountStore(Supplier<YandexProfileStore> profiles, Supplier<YandexSessions> sessions) {
         this.profiles = profiles;
         this.sessions = sessions;
     }
 
-    YandexProfileStore.Saved load() throws YandexAuthException {
+    YandexProfileStore.SavedProfile load() throws YandexAuthException {
         try {
             var saved = profiles.get().load();
-            hasCredential = saved != null && saved.credential() != NONE;
+            if (saved != null) {
+                credential = saved.credential() == Credential.NONE ? CredentialState.NONE : CredentialState.PRESENT;
+            }
             return saved;
         } catch (IOException | RuntimeException ex) {
             throw new YandexAuthException(STORE_READ, ex);
@@ -45,7 +49,7 @@ final class YandexAccountStore {
         YandexProfileStore store;
         try {
             store = profiles.get();
-            store.save(profile, NONE);
+            store.save(profile, Credential.NONE);
         } catch (IOException | RuntimeException ex) {
             throw new YandexAuthException(STORE_SAVE, ex);
         }
@@ -53,10 +57,10 @@ final class YandexAccountStore {
             var vault = sessions.get();
             if (!vault.available() || !session.expiresAt().isAfter(Instant.now())) return Remember.PROFILE;
             // Record that cleanup is needed before writing to the other store.
-            store.save(profile, STAGED);
-            hasCredential = true;
+            store.save(profile, Credential.STAGED);
+            credential = CredentialState.PRESENT;
             vault.save(clientId, new YandexSessions.Saved(session.token(), session.expiresAt()));
-            store.save(profile, SAVED);
+            store.save(profile, Credential.SAVED);
             return Remember.SESSION;
         } catch (IOException | RuntimeException ex) {
             try {
@@ -80,20 +84,21 @@ final class YandexAccountStore {
 
     void forgetSession(Profile profile) throws IOException {
         deleteCredential();
-        profiles.get().save(profile, NONE);
+        profiles.get().save(profile, Credential.NONE);
     }
 
     boolean hasCredential() {
-        return hasCredential;
+        return credential == CredentialState.PRESENT;
     }
 
     private void deleteCredential() throws YandexAuthException {
-        if (!hasCredential) return;
+        if (credential == CredentialState.NONE) return;
         try {
-            var vault = sessions.get();
-            if (!vault.available()) throw new IOException("System credential store is unavailable");
-            vault.delete();
-            hasCredential = false;
+            // Missing or unreadable metadata can still have a corresponding vault entry.
+            if (!sessions.get().delete() && credential == CredentialState.PRESENT) {
+                throw new IOException("System credential store is unavailable");
+            }
+            credential = CredentialState.NONE;
         } catch (IOException | RuntimeException ex) {
             throw new YandexAuthException(STORE_DELETE, ex);
         }
