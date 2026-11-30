@@ -19,7 +19,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
-import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -45,7 +44,7 @@ public class SettingsPanel extends JPanel {
     private final BackupSection backups;
     private final YandexAuthService yandex = YandexAuthService.getInstance();
     private final JLabel accountLabel = new JLabel();
-    private final Runnable authListener = () -> SwingUtilities.invokeLater(this::updateAccountLabel);
+    private final Consumer<YandexAuthService.Account> authListener = this::updateAccountLabel;
 
     private ThemePalette currentTheme;
 
@@ -88,7 +87,7 @@ public class SettingsPanel extends JPanel {
 
         applyTheme(currentTheme);
         yandex.addListener(authListener);
-        updateAccountLabel();
+        updateAccountLabel(yandex.account());
     }
 
     private void buildFullSettingsSections() {
@@ -388,7 +387,7 @@ public class SettingsPanel extends JPanel {
         accountInfoRow.setOpaque(false);
         accountInfoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        updateAccountLabel();
+        updateAccountLabel(yandex.account());
         accountLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
         accountLabel.setForeground(currentTheme.getTextPrimary());
 
@@ -428,8 +427,13 @@ public class SettingsPanel extends JPanel {
         downloads.refresh();
     }
 
-    private void updateAccountLabel() {
-        accountLabel.setText("Яндекс ID: " + yandex.account().description());
+    private void updateAccountLabel(YandexAuthService.Account account) {
+        String status = switch (account.status()) {
+            case SIGNED_OUT -> "Не подключён";
+            case SAVED -> "Требуется вход · " + account.profile().title();
+            case VERIFIED -> account.profile().title();
+        };
+        accountLabel.setText("Яндекс ID: " + status);
     }
 
     void disposeResources() {

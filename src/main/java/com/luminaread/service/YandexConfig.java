@@ -11,12 +11,13 @@ import java.util.Properties;
 import java.util.logging.Logger;
 import java.util.logging.Level;
 
-record YandexConfig(YandexOAuth oauth, YandexProfileStore profiles) {
+final class YandexConfig {
     private static final Logger LOG = Logger.getLogger(YandexConfig.class.getName());
 
-    static YandexConfig load() {
-        Path dir = Path.of(System.getProperty("user.home"), ".luminaread");
-        return new YandexConfig(new YandexOAuth(clientId(dir)), new YandexProfileStore(dir.resolve("yandex_account.json")));
+    private YandexConfig() {}
+
+    static YandexOAuth load(Path dir) {
+        return new YandexOAuth(clientId(dir));
     }
 
     private static String clientId(Path dir) {
