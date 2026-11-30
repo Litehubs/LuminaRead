@@ -22,6 +22,8 @@ public class Book implements Serializable {
     private int currentPageInChapter;
     private int scrollOffset;
     private int textAnchor; // Offset plus one. Zero denotes a position saved by an older version.
+    private int pdfPageAnchor; // Physical page plus one. Zero means no saved PDF page.
+    private boolean pdfPageView;
     private double progressPercent;
 
     private boolean favorite;
@@ -97,6 +99,12 @@ public class Book implements Serializable {
 
     public int getTextOffset() { return textAnchor - 1; }
     public void setTextOffset(int offset) { textAnchor = Math.max(0, offset + 1); }
+
+    public int getPdfPage() { return pdfPageAnchor - 1; }
+    public void setPdfPage(int page) { pdfPageAnchor = page >= 0 && page < Integer.MAX_VALUE ? page + 1 : 0; }
+
+    public boolean isPdfPageView() { return pdfPageView; }
+    public void setPdfPageView(boolean pageView) { pdfPageView = pageView; }
 
     public double getProgressPercent() { return progressPercent; }
     public void setProgressPercent(double progressPercent) {

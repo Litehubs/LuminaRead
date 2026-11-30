@@ -41,6 +41,7 @@ import javax.swing.Timer;
 import javax.swing.text.html.HTMLEditorKit;
 import javax.swing.text.html.StyleSheet;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -53,6 +54,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
+import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
@@ -116,6 +118,14 @@ public class ReaderPanel extends JPanel {
     private final JPanel topControlContainer;
     private final JPanel primaryBar;
     private final JPanel secondaryBar;
+    private final PdfViewer pdfViewer = new PdfViewer(this::savePdfPage);
+    private final JPanel readerPages = new JPanel(new CardLayout());
+    private final List<JComponent> textControls = new java.util.ArrayList<>();
+    private final JButton tocBtn;
+    private final JButton pdfModeBtn;
+    private boolean pdfView;
+    private boolean pdfSuspended;
+    private boolean textTocVisible = true;
     private final JSplitPane mainSplitPane;
     private final DefaultListModel<Chapter> tocListModel;
     private final JList<Chapter> tocList;
@@ -174,8 +184,15 @@ public class ReaderPanel extends JPanel {
             this.onBackToLibrary.run();
         });
 
-        JButton tocBtn = ModernUiFactory.createFlatButton("Оглавление", currentTheme);
-        tocBtn.addActionListener(e -> toggleTocSidebar());
+        tocBtn = ModernUiFactory.createFlatButton("Оглавление", currentTheme);
+        tocBtn.addActionListener(e -> {
+            if (pdfView) pdfViewer.toggleThumbnails();
+            else toggleTocSidebar();
+        });
+
+        pdfModeBtn = ModernUiFactory.createFlatButton("Страницы PDF", currentTheme);
+        pdfModeBtn.setVisible(false);
+        pdfModeBtn.addActionListener(e -> togglePdfView());
 
         prevBtn = ModernUiFactory.createFlatButton("< Пред.", currentTheme);
         prevBtn.addActionListener(e -> navigateBackward());
@@ -208,6 +225,7 @@ public class ReaderPanel extends JPanel {
         primaryBar.add(tocBtn);
         primaryBar.add(prevBtn);
         primaryBar.add(nextBtn);
+        primaryBar.add(pdfModeBtn);
         primaryBar.add(typographyBtn);
         primaryBar.add(autoScrollBtn);
         primaryBar.add(ttsBtn);
@@ -249,7 +267,10 @@ public class ReaderPanel extends JPanel {
             }
         });
 
-        secondaryBar.add(new JLabel("Шрифт:"));
+        JLabel fontLabel = new JLabel("Шрифт:");
+        textControls.addAll(List.of(typographyBtn, autoScrollBtn, ttsBtn, addQuoteBtn, dictBtn,
+                fontLabel, fontMinusBtn, fontPlusBtn, searchBar));
+        secondaryBar.add(fontLabel);
         secondaryBar.add(fontMinusBtn);
         secondaryBar.add(fontPlusBtn);
         secondaryBar.add(searchBar);
@@ -359,7 +380,9 @@ public class ReaderPanel extends JPanel {
             }
         };
         pageSurface.setLayout(new BorderLayout());
-        pageSurface.add(editorScrollPane, BorderLayout.CENTER);
+        readerPages.add(editorScrollPane, "text");
+        readerPages.add(pdfViewer, "pdf");
+        pageSurface.add(readerPages, BorderLayout.CENTER);
         readerCanvasWrapper.add(pageSurface, BorderLayout.CENTER);
 
         mainSplitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, tocScrollPane, readerCanvasWrapper);
@@ -486,6 +509,10 @@ public class ReaderPanel extends JPanel {
         im.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK), "findInBook");
         am.put("findInBook", new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
+                if (pdfView) {
+                    if (!currentContent.hasPdfText()) return;
+                    togglePdfView();
+                }
                 if (zenDistractionFree) toggleZenMode();
                 searchBar.focusField();
             }
@@ -523,6 +550,7 @@ public class ReaderPanel extends JPanel {
         currentBook = book;
         lastWheelChapterDirection = 0;
         currentContent = null;
+        setPdfView(false);
         chapterLayout = null;
         currentChapterPages = Collections.emptyList();
         tocListModel.clear();
@@ -537,8 +565,19 @@ public class ReaderPanel extends JPanel {
             ReadingPosition position = requestedPosition != null ? requestedPosition
                     : new ReadingPosition(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(), book.getScrollOffset(),
                             book.getTextOffset(), null);
-            legacyBookmark = position.textOffset() < 0 ? position.bookmarkId() : null;
-            goToPosition(position, null);
+            boolean hasPages = content.getPdfPageCount() > 0;
+            if (hasPages && (position.pdfPage() >= 0 || !content.hasPdfText()
+                    || requestedPosition == null && book.isPdfPageView())) {
+                int page = position.pdfPage();
+                if (page < 0 && requestedPosition == null) page = book.getPdfPage();
+                if (page < 0) page = position.chapterIndex(); // Scan positions from older versions.
+                openPdfPage(page);
+            } else {
+                if (hasPages) book.setPdfPageView(false);
+                legacyBookmark = position.textOffset() < 0 ? position.bookmarkId() : null;
+                goToPosition(position, null);
+            }
+            pdfModeBtn.setVisible(hasPages && content.hasPdfText());
         }, ex -> {
             currentContent = null;
             if (ex instanceof BookFileMissingException) {
@@ -550,6 +589,73 @@ public class ReaderPanel extends JPanel {
                 showBookError("Не удалось открыть книгу", ex);
             }
         });
+    }
+
+    private void openPdfPage(int page) {
+        int count = currentContent.getPdfPageCount();
+        int selected = Math.max(0, Math.min(page, count - 1));
+        restoreScrollTimer.stop();
+        pendingScrollOffset = null;
+        pendingTextOffset = -1;
+        pendingLink = null;
+        setPdfView(true);
+        pdfViewer.open(Path.of(currentBook.getFilePath()), count, selected);
+        savePdfPage(selected);
+        if (isShowing()) pdfViewer.focusPage();
+    }
+
+    private void setPdfView(boolean visible) {
+        if (visible != pdfView) {
+            if (visible) textTocVisible = tocScrollPane.isVisible();
+            tocScrollPane.setVisible(!visible && textTocVisible && !zenDistractionFree);
+            if (tocScrollPane.isVisible()) mainSplitPane.setDividerLocation(250);
+            pdfView = visible;
+        }
+        if (!visible) {
+            pdfViewer.close();
+            pdfSuspended = false;
+        }
+        textControls.forEach(control -> control.setVisible(!visible));
+        pdfModeBtn.setText(visible ? "Текст PDF" : "Страницы PDF");
+        pdfModeBtn.setVisible(currentContent != null && currentContent.hasPdfText());
+        tocBtn.setText(visible ? "Миниатюры" : "Оглавление");
+        ((CardLayout) readerPages.getLayout()).show(readerPages, visible ? "pdf" : "text");
+        mainSplitPane.revalidate();
+    }
+
+    private void togglePdfView() {
+        if (currentContent == null || currentContent.getPdfPageCount() == 0 || !currentContent.hasPdfText()) return;
+        if (!pdfView) {
+            stopActiveFeatures();
+            openPdfPage(currentContent.getPdfTextPage(currentChapterIndex));
+            return;
+        }
+        int chapter = currentContent.getPdfTextChapter(currentBook.getPdfPage());
+        setPdfView(false);
+        currentBook.setPdfPageView(false);
+        if (chapter >= 0 && chapter != currentBook.getCurrentChapterIndex()) {
+            goToChapterAndPage(chapter, 0);
+        } else {
+            goToPosition(new ReadingPosition(currentBook.getCurrentChapterIndex(), currentBook.getCurrentPageInChapter(),
+                    currentBook.getScrollOffset(), currentBook.getTextOffset(), null), null);
+        }
+        focusText();
+    }
+
+    private void savePdfPage(int page) {
+        if (closing || !pdfView || currentBook == null || currentContent == null) return;
+        pdfViewer.showPage(page);
+        currentBook.setPdfPage(page);
+        currentBook.setPdfPageView(true);
+        currentBook.setProgressPercent((page + 1.0) * 100 / currentContent.getPdfPageCount());
+        storageService.saveProgress(currentBook);
+        updateStatusBar();
+    }
+
+    private void resumePdfViewer() {
+        if (!pdfView || !pdfSuspended) return;
+        pdfSuspended = false;
+        pdfViewer.open(Path.of(currentBook.getFilePath()), currentContent.getPdfPageCount(), currentBook.getPdfPage());
     }
 
     private void showUnavailableBook(String message) {
@@ -578,7 +684,7 @@ public class ReaderPanel extends JPanel {
     }
 
     private void goToPosition(ReadingPosition position, String link) {
-        if (currentContent == null || currentContent.getChapters().isEmpty()) return;
+        if (pdfView || currentContent == null || currentContent.getChapters().isEmpty()) return;
         int totalChapters = currentContent.getChapters().size();
         this.currentChapterIndex = Math.max(0, Math.min(totalChapters - 1, position.chapterIndex()));
 
@@ -731,7 +837,7 @@ public class ReaderPanel extends JPanel {
     }
 
     private void restoreScrollPosition(boolean layoutSettled) {
-        if (closing || pendingScrollOffset == null) return;
+        if (pdfView || closing || pendingScrollOffset == null) return;
         JScrollBar bar = editorScrollPane.getVerticalScrollBar();
         if (bar.getVisibleAmount() <= 0 || editorScrollPane.getViewport().getHeight() <= 0) return;
 
@@ -799,7 +905,7 @@ public class ReaderPanel extends JPanel {
     }
 
     private void recordScrollPosition() {
-        if (disposed || closing || currentBook == null || currentContent == null) return;
+        if (pdfView || disposed || closing || currentBook == null || currentContent == null) return;
         JScrollBar bar = editorScrollPane.getVerticalScrollBar();
         if (bar.getVisibleAmount() <= 0 || editorScrollPane.getViewport().getHeight() <= 0) return;
         int offset = bar.getValue();
@@ -844,6 +950,10 @@ public class ReaderPanel extends JPanel {
     }
 
     public void navigateForward() {
+        if (pdfView) {
+            pdfViewer.navigate(1);
+            return;
+        }
         if (currentContent == null || currentContent.getChapters().isEmpty()) return;
         ReaderSettings settings = storageService.getSettings();
 
@@ -863,6 +973,10 @@ public class ReaderPanel extends JPanel {
     }
 
     public void navigateBackward() {
+        if (pdfView) {
+            pdfViewer.navigate(-1);
+            return;
+        }
         if (currentContent == null || currentContent.getChapters().isEmpty()) return;
         ReaderSettings settings = storageService.getSettings();
 
@@ -898,6 +1012,11 @@ public class ReaderPanel extends JPanel {
     }
 
     void focusText() {
+        if (pdfView) {
+            resumePdfViewer();
+            pdfViewer.focusPage();
+            return;
+        }
         if (anchors == null && currentContent != null) restoreVisiblePosition();
         paintSavedQuotes();
         bookEditorPane.requestFocusInWindow();
@@ -909,6 +1028,10 @@ public class ReaderPanel extends JPanel {
 
     private void saveReadingProgress() {
         saveScrollTimer.stop();
+        if (pdfView) {
+            if (currentBook.getPdfPage() >= 0) savePdfPage(currentBook.getPdfPage());
+            return;
+        }
         if (closing || currentBook == null || currentContent == null || currentContent.getChapters().isEmpty()) return;
         boolean scrolling = storageService.getSettings().getReadingMode() == ReaderSettings.ReadingMode.SCROLL;
         JScrollBar bar = editorScrollPane.getVerticalScrollBar();
@@ -923,9 +1046,17 @@ public class ReaderPanel extends JPanel {
     }
 
     private void updateStatusBar() {
-        if (currentBook == null || currentContent == null || currentContent.getChapters().isEmpty()) {
+        if (currentBook == null || currentContent == null || !pdfView && currentContent.getChapters().isEmpty()) {
             statusLeftLabel.setText("Откройте книгу из библиотеки или скачайте из онлайн-каталога");
             statusRightLabel.setText(CLOCK_FMT.format(LocalTime.now()));
+            return;
+        }
+        if (pdfView) {
+            statusLeftLabel.setText(currentBook.getTitle() + "  •  Страница "
+                    + (currentBook.getPdfPage() + 1) + " из " + currentContent.getPdfPageCount());
+            statusRightLabel.setText(storageService.hasProgressError() ? "Прогресс не сохранён"
+                    : String.format("Прогресс: %.1f%%  •  %s",
+                            currentBook.getProgressPercent(), CLOCK_FMT.format(LocalTime.now())));
             return;
         }
         Chapter ch = currentContent.getChapters().get(currentChapterIndex);
@@ -968,6 +1099,7 @@ public class ReaderPanel extends JPanel {
         topControlContainer.setVisible(!zenDistractionFree);
         if (zenDistractionFree) {
             tocScrollPane.setVisible(false);
+            if (pdfView) pdfViewer.setThumbnailsVisible(false);
         }
         bottomStatusBar.setVisible(!zenDistractionFree || storageService.getSettings().isShowStatusBarInReader());
         revalidate();
@@ -1066,6 +1198,17 @@ public class ReaderPanel extends JPanel {
     }
 
     private void createBookmarkAtCurrentPosition() {
+        if (pdfView) {
+            int page = currentBook.getPdfPage();
+            String title = "Страница " + (page + 1);
+            String label = JOptionPane.showInputDialog(this, "Название закладки:", title);
+            if (label == null) return;
+            Bookmark bookmark = new Bookmark(currentBook.getId(), currentBook.getTitle(), 0, title,
+                    page, 0, label, "");
+            bookmark.setPdfPage(page);
+            saveBookmark(bookmark);
+            return;
+        }
         if (currentBook == null || currentContent == null || currentContent.getChapters().isEmpty()) return;
         Chapter ch = currentContent.getChapters().get(currentChapterIndex);
         String defaultNote = ch.getTitle() + " (стр. " + (currentPageIndex + 1) + ")";
@@ -1089,6 +1232,10 @@ public class ReaderPanel extends JPanel {
         int bookmarkOffset = bookEditorPane.getSelectedText() == null ? captureTextOffset()
                 : anchors.capture(currentPageIndex, bookEditorPane.getDocument(), bookEditorPane.getSelectionStart());
         bm.setTextOffset(bookmarkOffset);
+        saveBookmark(bm);
+    }
+
+    private void saveBookmark(Bookmark bm) {
         UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить закладку.",
                 () -> storageService.addBookmark(bm), () -> {
                     if (isShowing()) JOptionPane.showMessageDialog(this, "Закладка сохранена.",
@@ -1270,7 +1417,7 @@ public class ReaderPanel extends JPanel {
     }
 
     private void restoreVisiblePosition() {
-        if (currentBook == null || chapterLayout == null || currentContent == null) return;
+        if (pdfView || currentBook == null || chapterLayout == null || currentContent == null) return;
         boolean sameMode = chapterLayout.mode() == storageService.getSettings().getReadingMode();
         int offset = pendingScrollOffset == null && anchors != null && anchors.isReady()
                 ? captureTextOffset() : currentBook.getTextOffset();
@@ -1281,6 +1428,10 @@ public class ReaderPanel extends JPanel {
     public void stopActiveFeatures() {
         pageSurface.cancelTransition();
         saveReadingProgress();
+        if (pdfView) {
+            pdfViewer.close();
+            pdfSuspended = true;
+        }
         bookLoader.cancel();
         fileRecovery.dismiss();
         dictionaryLookup.cancel();
@@ -1305,6 +1456,7 @@ public class ReaderPanel extends JPanel {
 
     void resumeAfterCloseFailure() {
         closing = false;
+        resumePdfViewer();
         readingTimeTrackerTimer.start();
         if (pendingScrollOffset != null) restoreScrollTimer.start();
     }
@@ -1314,6 +1466,7 @@ public class ReaderPanel extends JPanel {
         if (!closing) stopActiveFeatures();
         disposed = true;
         bookLoader.close();
+        pdfViewer.close();
         dictionaryLookup.close();
         readingTimeTrackerTimer.stop();
         restoreScrollTimer.stop();
@@ -1332,6 +1485,7 @@ public class ReaderPanel extends JPanel {
         statusLeftLabel.setForeground(theme.getTextSecondary());
         statusRightLabel.setForeground(theme.getTextPrimary());
         searchBar.applyTheme(theme);
+        pdfViewer.applyTheme(theme);
         renderCurrentViewport();
     }
 }

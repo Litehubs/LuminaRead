@@ -24,7 +24,8 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Saves small, immutable reading checkpoints independently of the library catalog. */
 final class ProgressStore {
     private static final int VERSION_1 = 0x4c525001;
-    private static final int VERSION = 0x4c525002;
+    private static final int VERSION_2 = 0x4c525002;
+    private static final int VERSION = 0x4c525003;
     private static final Pattern BOOK_ID = Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}");
     private static final Logger LOG = Logger.getLogger(ProgressStore.class.getName());
 
@@ -130,9 +131,10 @@ final class ProgressStore {
     private void read(Book book, Path file) throws IOException {
         try (var in = new DataInputStream(Files.newInputStream(file, NOFOLLOW_LINKS))) {
             int version = in.readInt();
-            if (version != VERSION && version != VERSION_1) throw new IOException("Неизвестный формат");
+            if (version != VERSION && version != VERSION_2 && version != VERSION_1) throw new IOException("Неизвестный формат");
             var position = new Position(in.readInt(), in.readInt(), in.readInt(), in.readDouble(),
-                    in.readBoolean(), in.readLong(), in.readLong(), version == VERSION_1 ? -1 : in.readInt());
+                    in.readBoolean(), in.readLong(), in.readLong(), version == VERSION_1 ? -1 : in.readInt(),
+                    version == VERSION ? in.readInt() : -1, version == VERSION && in.readBoolean());
             if (in.read() != -1) throw new IOException("Лишние данные в записи прогресса");
             position.validate();
             position.apply(book);
@@ -144,16 +146,17 @@ final class ProgressStore {
     }
 
     private record Position(int chapter, int page, int scroll, double percent,
-                            boolean finished, long opened, long seconds, int textOffset) {
+                            boolean finished, long opened, long seconds, int textOffset, int pdfPage, boolean pdfPageView) {
         static Position from(Book book) {
             return new Position(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(), book.getScrollOffset(),
                     book.getProgressPercent(), book.isFinished(), book.getLastOpenedTimestamp(), book.getTotalReadingSeconds(),
-                    book.getTextOffset());
+                    book.getTextOffset(), book.getPdfPage(), book.isPdfPageView());
         }
 
         void write(DataOutputStream out) throws IOException {
             validate();
-            out.writeInt(VERSION);
+            boolean hasPdfPosition = pdfPage >= 0 || pdfPageView;
+            out.writeInt(hasPdfPosition ? VERSION : VERSION_2);
             out.writeInt(chapter);
             out.writeInt(page);
             out.writeInt(scroll);
@@ -162,11 +165,16 @@ final class ProgressStore {
             out.writeLong(opened);
             out.writeLong(seconds);
             out.writeInt(textOffset);
+            if (hasPdfPosition) {
+                out.writeInt(pdfPage);
+                out.writeBoolean(pdfPageView);
+            }
         }
 
         private void validate() throws IOException {
             if (chapter < 0 || page < 0 || scroll < 0 || opened < 0 || seconds < 0
                     || textOffset < -1 || textOffset == Integer.MAX_VALUE
+                    || pdfPage < -1 || pdfPage == Integer.MAX_VALUE || pdfPageView && pdfPage < 0
                     || !Double.isFinite(percent) || percent < 0 || percent > 100) {
                 throw new IOException("Некорректная позиция чтения");
             }
@@ -177,6 +185,8 @@ final class ProgressStore {
             book.setCurrentPageInChapter(page);
             book.setScrollOffset(scroll);
             book.setTextOffset(textOffset);
+            book.setPdfPage(pdfPage);
+            book.setPdfPageView(pdfPageView);
             book.setProgressPercent(percent);
             book.setFinished(finished);
             book.setLastOpenedTimestamp(opened);

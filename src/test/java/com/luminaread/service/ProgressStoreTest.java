@@ -170,10 +170,39 @@ class ProgressStoreTest {
         var legacy = reopened.getAllBooks().get(0);
         assertEquals(40, legacy.getScrollOffset());
         assertEquals(-1, legacy.getTextOffset());
+        assertEquals(-1, legacy.getPdfPage());
+        assertFalse(legacy.isPdfPageView());
         legacy.setTextOffset(128);
         reopened.saveProgress(legacy);
         reopened.flushProgress();
         assertEquals(128, new LibraryStorageService(home).getAllBooks().get(0).getTextOffset());
+    }
+
+    @Test void pdfPageAndTextPositionSurviveIndependently() throws Exception {
+        var storage = new LibraryStorageService(home);
+        var book = importBook(storage);
+        book.setCurrentChapterIndex(4);
+        book.setCurrentPageInChapter(2);
+        book.setTextOffset(125);
+        book.setPdfPage(11);
+        book.setPdfPageView(true);
+        storage.saveProgress(book);
+        storage.flushProgress();
+
+        var reopened = new LibraryStorageService(home);
+        var restored = reopened.getAllBooks().get(0);
+        assertEquals(4, restored.getCurrentChapterIndex());
+        assertEquals(2, restored.getCurrentPageInChapter());
+        assertEquals(125, restored.getTextOffset());
+        assertEquals(11, restored.getPdfPage());
+        assertTrue(restored.isPdfPageView());
+
+        restored.setPdfPageView(false);
+        reopened.saveProgress(restored);
+        reopened.flushProgress();
+        var textView = new LibraryStorageService(home).getAllBooks().get(0);
+        assertEquals(11, textView.getPdfPage());
+        assertFalse(textView.isPdfPageView());
     }
 
     @Test void failedWriteIsRetriedAtCloseAndDamagedCheckpointFallsBack() throws Exception {

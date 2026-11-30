@@ -9,6 +9,8 @@ import com.luminaread.service.TtsService;
 import com.luminaread.ui.ReaderPanel;
 import com.luminaread.util.CharsetDetector;
 
+import com.luminaread.parser.PdfPages;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.charset.Charset;
@@ -29,10 +31,8 @@ public final class RegressionSmokeTest {
         testCharsets();
         testPlainTextParsing();
         testPdfImportAndDuplicateNames();
-        if (System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("mac")) {
-            if (args.length > 0) testScannedPdf(Path.of(args[0]));
-            if (args.length > 1) testSelectablePdf(Path.of(args[1]));
-        }
+        if (args.length > 0) testScannedPdf(Path.of(args[0]));
+        if (args.length > 1) testSelectablePdf(Path.of(args[1]));
         System.out.println("PASS LuminaRead regression smoke tests");
     }
 
@@ -106,6 +106,8 @@ public final class RegressionSmokeTest {
             String secondText = storage.loadBookContent(second).getChapters().get(0).getPlainText();
             require(firstText.contains("PDF smoke test first"), "First PDF should display its extracted text");
             require(secondText.contains("PDF smoke test second"), "Second PDF should display its extracted text");
+            require(PdfPages.render(Path.of(first.getFilePath()), 0, 180).getHeight() > 0,
+                    "The packaged worker must render a physical PDF page");
 
             LibraryStorageService coldStorage = new LibraryStorageService();
             Book coldBook = coldStorage.getAllBooks().stream()
@@ -156,10 +158,10 @@ public final class RegressionSmokeTest {
         System.setProperty("user.home", testHome.toString());
         try {
             BookContent parsed = BookParserFactory.parseBook(pdfFile.toFile());
-            require(!parsed.getChapters().isEmpty(), "A scanned PDF should still import as page images");
-            require(parsed.getCoverImage() != null, "The scanned PDF should have a rendered cover thumbnail");
-            require(parsed.getChapters().stream().anyMatch(ch -> ch.getHtmlContent().contains("<img")),
-                    "Scanned PDF pages should render as images in the reader");
+            require(parsed.getPdfPageCount() > 0, "A scanned PDF should expose its physical page count");
+            require(PdfPages.render(pdfFile, 0, 180).getHeight() > 0, "The scanned PDF should render a thumbnail");
+            require(PdfPages.render(pdfFile, parsed.getPdfPageCount() - 1, 1200).getHeight() > 0,
+                    "The last scanned page should render without opening every intermediate page");
         } finally {
             if (oldHome == null) System.clearProperty("user.home");
             else System.setProperty("user.home", oldHome);
@@ -179,9 +181,9 @@ public final class RegressionSmokeTest {
                     .reduce("", (a, b) -> a + "\n" + b);
             require(parsed.getTotalWords() > 100, "A selectable text PDF should expose its text layer");
             require(allText.contains("Программирование"), "Russian PDF text should be extracted in reading order");
-            require(!parsed.getChapters().isEmpty()
-                            && parsed.getChapters().stream().allMatch(ch -> ch.getHtmlContent().contains("<img")),
-                    "Every selectable PDF page should render as a page image to preserve its original layout and illustrations");
+            require(parsed.hasPdfText() && parsed.getPdfPageCount() > 0, "Both PDF reading modes should be available");
+            require(PdfPages.render(pdfFile, 0, 1200).getHeight() > 0,
+                    "The original layout of a selectable text PDF should render");
         } finally {
             if (oldHome == null) System.clearProperty("user.home");
             else System.setProperty("user.home", oldHome);

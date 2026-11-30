@@ -621,7 +621,8 @@ public class LibraryStorageService {
             throw new BookFileMissingException(Path.of(path), ex);
         }
         ParsedBook cached = parsedBookCache.get(book.getId());
-        if (cached != null && cached.file().equals(file) && book.getTotalWords() > 0) return cached.content();
+        if (cached != null && cached.file().equals(file)
+                && (book.getTotalWords() > 0 || cached.content().getPdfPageCount() > 0)) return cached.content();
 
         ParsedBook parsed = ParsedBook.read(file);
         ensureNonEmptyChapters(book, file.path().toFile(), parsed.content());
