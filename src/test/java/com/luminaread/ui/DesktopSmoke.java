@@ -11,18 +11,30 @@ import com.luminaread.service.MangaService;
 import com.luminaread.service.OnlineCatalogService;
 import com.luminaread.service.RanobeService;
 import com.luminaread.service.TtsService;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JEditorPane;
 import javax.swing.JFileChooser;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.KeyStroke;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GraphicsEnvironment;
@@ -30,6 +42,7 @@ import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
+import java.awt.image.BufferedImage;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,6 +86,7 @@ public final class DesktopSmoke {
             onEdt(() -> dialog("Импорт остановлен").dispose());
             require(storage.getAllBooks().size() == 3, "Cancellation lost a completed file");
             require(storage.attempts == 1, "Cancellation started another file");
+            storage.pause = false;
 
             Book book = storage.getAllBooks().get(0);
             // Some CI desktops have no window manager. Exercise native focus when the OS grants it.
@@ -101,11 +115,7 @@ public final class DesktopSmoke {
                     windows[0].validate();
                     require(find(windows[0], ReaderPanel.class).isShowing(), "Theme hid the reader");
                 }
-                var reader = find(windows[0], ReaderPanel.class);
-                Object key = reader.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
-                        .get(KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0));
-                require(key != null && reader.getActionMap().get(key) != null, "Missing keyboard navigation");
-                reader.getActionMap().get(key).actionPerformed(new ActionEvent(reader, 0, "desktop smoke"));
+                pressReaderKey(find(windows[0], ReaderPanel.class), KeyEvent.VK_RIGHT);
             });
             await(() -> book.getCurrentPageInChapter() == 1, "keyboard page turn");
             onEdt(() -> button(find(windows[0], ReaderPanel.class), "< Полка").doClick());
@@ -150,12 +160,15 @@ public final class DesktopSmoke {
             verifyBackupDialog(windows[0], profile);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
+            verifyTextPdf(windows[0], profile);
+            String pdfId = verifyPdfViewer(windows[0], storage, profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
             var reopened = new LibraryStorageService();
             require(reopened.getAllBooks().stream().anyMatch(b -> b.getId().equals(book.getId())
                     && b.getCurrentPageInChapter() == 0 && Path.of(b.getFilePath()).equals(relocated)),
                     "Restart lost the quote's page or relocated path");
+            verifyRestoredPdf(reopened, pdfId);
 
             System.out.println("Desktop smoke passed: " + System.getProperty("os.name") + " / " + UIManager.getLookAndFeel().getName());
         } finally {
@@ -164,6 +177,181 @@ public final class DesktopSmoke {
                 for (Window window : Window.getWindows()) window.dispose();
             });
         }
+    }
+
+    private static void verifyTextPdf(MainWindow window, Path profile) throws Exception {
+        Path pdf = profile.resolve("Selectable text.pdf");
+        String marker = "Selectable PDF text";
+        try (var document = new PDDocument()) {
+            var page = new PDPage(new PDRectangle(360, 540));
+            document.addPage(page);
+            try (var stream = new PDPageContentStream(document, page)) {
+                stream.beginText();
+                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 16);
+                stream.newLineAtOffset(30, 490);
+                stream.showText(marker);
+                stream.endText();
+            }
+            document.save(pdf.toFile());
+        }
+        var reader = find(window, ReaderPanel.class);
+        var editor = find(reader, JEditorPane.class);
+        onEdt(() -> window.importBookFromSystem(pdf.toFile()));
+        await(() -> editor.isShowing() && editor.getText().contains(marker), "open a selectable PDF as text");
+        onEdt(() -> button(reader, "Страницы PDF").doClick());
+        await(() -> pdfPageShows(reader, "1 / 1", Color.WHITE), "show original PDF layout");
+        onEdt(() -> button(reader, "Текст PDF").doClick());
+        await(() -> editor.isShowing() && editor.getText().contains(marker), "return to PDF text");
+    }
+
+    private static String verifyPdfViewer(MainWindow window, LibraryStorageService storage, Path profile)
+            throws Exception {
+        Path pdf = profile.resolve("Скан с пробелами.pdf");
+        try (var document = new PDDocument()) {
+            for (Color color : List.of(Color.RED, Color.BLUE)) {
+                var page = new PDPage(new PDRectangle(360, 540));
+                if (Color.BLUE.equals(color)) page.setRotation(90);
+                document.addPage(page);
+                var pixels = new BufferedImage(24, 36, BufferedImage.TYPE_INT_RGB);
+                var graphics = pixels.createGraphics();
+                try {
+                    graphics.setColor(color);
+                    graphics.fillRect(0, 0, pixels.getWidth(), pixels.getHeight());
+                } finally {
+                    graphics.dispose();
+                }
+                try (var stream = new PDPageContentStream(document, page)) {
+                    stream.drawImage(LosslessFactory.createFromImage(document, pixels), 0, 0, 360, 540);
+                }
+            }
+            document.save(pdf.toFile());
+        }
+        var reader = find(window, ReaderPanel.class);
+        onEdt(() -> window.importBookFromSystem(pdf.toFile()));
+        await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "import and render a PDF without text");
+        var viewer = find(reader, PdfViewer.class);
+        var page = find(viewer, JLabel.class, "Страница PDF");
+        int[] fittedWidth = new int[1];
+        onEdt(() -> {
+            fittedWidth[0] = page.getIcon().getIconWidth();
+            selectItem(find(viewer, JComboBox.class, "Масштаб PDF"), "200%");
+        });
+        await(() -> pdfPageShows(reader, "1 / 2", Color.RED) && page.getIcon().getIconWidth() > fittedWidth[0],
+                "zoom the PDF page");
+        onEdt(() -> {
+            window.applyGlobalTheme(ThemePalette.byId("AMOLED_DARK"));
+            pressReaderKey(reader, KeyEvent.VK_RIGHT);
+        });
+        await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE)
+                        && page.getIcon().getIconWidth() > page.getIcon().getIconHeight(),
+                "keyboard turn to a rotated page");
+        onEdt(() -> {
+            window.applyGlobalTheme(ThemePalette.byId("DAY_PAPER"));
+            pressReaderKey(reader, KeyEvent.VK_LEFT);
+            button(reader, "Миниатюры").doClick();
+        });
+        await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "keyboard turn back to page one");
+        JList<?> thumbnails = find(viewer, JList.class, "Миниатюры PDF");
+        await(() -> thumbnails.isShowing() && thumbnailShows(thumbnails, 1, Color.BLUE),
+                "render the second page thumbnail");
+        onEdt(() -> thumbnails.setSelectedIndex(1));
+        await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "jump from the thumbnail to page two");
+
+        SwingUtilities.invokeLater(() -> button(reader, "+ Закладка").doClick());
+        await(() -> inputDialog() != null, "open the PDF bookmark dialog");
+        onEdt(() -> {
+            var dialog = inputDialog();
+            find(dialog, JTextField.class).setText("Проверка PDF");
+            dialog.getRootPane().getDefaultButton().doClick();
+        });
+        await(() -> dialog("Закладка") != null, "save the PDF bookmark");
+        onEdt(() -> dialog("Закладка").dispose());
+        var scan = storage.getAllBooks().stream().filter(b -> "Скан с пробелами".equals(b.getTitle())).findFirst().orElseThrow();
+        require(scan.getPdfPage() == 1, "The reader did not record the physical page");
+        return scan.getId();
+    }
+
+    private static void verifyRestoredPdf(LibraryStorageService storage, String pdfId) throws Exception {
+        var scan = storage.getAllBooks().stream().filter(b -> pdfId.equals(b.getId())).findFirst().orElseThrow();
+        require(scan.getPdfPage() == 1, "Restart lost the PDF page");
+        require(storage.getBookmarks(pdfId).stream().anyMatch(b -> b.getPdfPage() == 1
+                && "Проверка PDF".equals(b.getLabel())), "Restart lost the physical-page bookmark");
+
+        MainWindow[] windows = new MainWindow[1];
+        try {
+            onEdt(() -> {
+                windows[0] = new MainWindow(storage, new OnlineCatalogService(), new TtsService(), text -> "");
+                windows[0].setSize(1040, 720);
+                windows[0].setVisible(true);
+                windows[0].openBookInReader(scan);
+            });
+            var reader = find(windows[0], ReaderPanel.class);
+            await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "resume the saved PDF page");
+            onEdt(() -> pressReaderKey(reader, KeyEvent.VK_LEFT));
+            await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "leave the saved PDF page");
+            onEdt(() -> {
+                button(reader, "< Полка").doClick();
+                button(windows[0], "Цитаты и Статистика").doClick();
+            });
+            var notes = find(windows[0], StatsAndNotesPanel.class);
+            await(() -> notes.isShowing() && button(notes, "Перейти") != null, "show the saved bookmark");
+            onEdt(() -> button(notes, "Перейти").doClick());
+            await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "reopen the page from its bookmark");
+            onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
+            await(() -> !windows[0].isDisplayable(), "close the reopened window");
+        } finally {
+            onEdt(() -> {
+                if (windows[0] != null) windows[0].dispose();
+            });
+        }
+    }
+
+    private static boolean pdfPageShows(ReaderPanel reader, String number, Color color) {
+        var viewer = find(reader, PdfViewer.class);
+        if (viewer == null || !viewer.isShowing()) return false;
+        var page = find(viewer, JLabel.class, "Страница PDF");
+        var counter = find(viewer, JLabel.class, "Номер страницы PDF");
+        return page != null && counter != null && number.equals(counter.getText()) && iconShows(page, color);
+    }
+
+    private static <T> boolean thumbnailShows(JList<T> list, int index, Color color) {
+        if (index >= list.getModel().getSize()) return false;
+        var renderer = list.getCellRenderer().getListCellRendererComponent(list,
+                list.getModel().getElementAt(index), index, false, false);
+        return renderer instanceof JLabel label && iconShows(label, color);
+    }
+
+    private static boolean iconShows(JLabel label, Color color) {
+        Icon icon = label.getIcon();
+        if (icon == null || icon.getIconWidth() <= 0 || icon.getIconHeight() <= 0) return false;
+        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        var graphics = pixel.createGraphics();
+        try {
+            graphics.translate(-icon.getIconWidth() / 2, -icon.getIconHeight() / 2);
+            icon.paintIcon(label, graphics, 0, 0);
+        } finally {
+            graphics.dispose();
+        }
+        var actual = new Color(pixel.getRGB(0, 0));
+        return Math.abs(actual.getRed() - color.getRed()) < 12
+                && Math.abs(actual.getGreen() - color.getGreen()) < 12
+                && Math.abs(actual.getBlue() - color.getBlue()) < 12;
+    }
+
+    private static void pressReaderKey(ReaderPanel reader, int keyCode) {
+        Object key = reader.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(KeyStroke.getKeyStroke(keyCode, 0));
+        require(key != null && reader.getActionMap().get(key) != null, "Missing keyboard navigation");
+        reader.getActionMap().get(key).actionPerformed(new ActionEvent(reader, 0, "desktop smoke"));
+    }
+
+    private static void selectItem(JComboBox<?> combo, String name) {
+        for (int index = 0; index < combo.getItemCount(); index++) {
+            if (name.equals(combo.getItemAt(index).toString())) {
+                combo.setSelectedIndex(index);
+                return;
+            }
+        }
+        throw new AssertionError("Missing option: " + name);
     }
 
     private static void verifyCollectionsAndNotes(MainWindow window, LibraryStorageService storage, Book book)
@@ -333,6 +521,16 @@ public final class DesktopSmoke {
         return null;
     }
 
+    private static JDialog inputDialog() {
+        for (Window window : Window.getWindows()) {
+            if (window instanceof JDialog dialog && dialog.isShowing()) {
+                var pane = find(dialog, JOptionPane.class);
+                if (pane != null && pane.getWantsInput()) return dialog;
+            }
+        }
+        return null;
+    }
+
     private static JButton button(Container root, String text) {
         for (Component c : root.getComponents()) {
             if (c instanceof JButton b && text.equals(b.getText())) return b;
@@ -345,10 +543,15 @@ public final class DesktopSmoke {
     }
 
     private static <T> T find(Container root, Class<T> type) {
-        if (type.isInstance(root)) return type.cast(root);
+        return find(root, type, null);
+    }
+
+    private static <T> T find(Container root, Class<T> type, String accessibleName) {
+        if (type.isInstance(root) && (accessibleName == null || root.getAccessibleContext() != null
+                && accessibleName.equals(root.getAccessibleContext().getAccessibleName()))) return type.cast(root);
         for (Component c : root.getComponents()) {
             if (c instanceof Container child) {
-                T nested = find(child, type);
+                T nested = find(child, type, accessibleName);
                 if (nested != null) return nested;
             }
         }

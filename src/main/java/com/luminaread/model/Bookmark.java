@@ -19,6 +19,7 @@ public class Bookmark implements Serializable {
     private final int pageIndex;
     private final int scrollOffset;
     private int textAnchor;
+    private int pdfPageAnchor;
     private String label;
     private final String snippet;
     private final long createdAt;
@@ -46,6 +47,8 @@ public class Bookmark implements Serializable {
     public int getScrollOffset() { return scrollOffset; }
     public int getTextOffset() { return textAnchor - 1; }
     public void setTextOffset(int offset) { textAnchor = Math.max(0, offset + 1); }
+    public int getPdfPage() { return pdfPageAnchor - 1; }
+    public void setPdfPage(int page) { pdfPageAnchor = page >= 0 && page < Integer.MAX_VALUE ? page + 1 : 0; }
     public String getLabel() { return label; }
     public void setLabel(String label) { this.label = label; }
     public String getSnippet() { return snippet; }

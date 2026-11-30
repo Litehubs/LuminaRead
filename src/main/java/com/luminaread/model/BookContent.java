@@ -15,6 +15,9 @@ public class BookContent {
     private String series;
     private String language;
     private byte[] coverImage;
+    private int pdfPageCount;
+    private boolean pdfText;
+    private List<Integer> pdfTextPages = List.of();
     private final List<Chapter> chapters = new ArrayList<>();
 
 
@@ -56,6 +59,27 @@ public class BookContent {
                 || estimatedBytes() + added > MAX_BYTES) throw tooLarge();
         chapters.add(chapter);
         chapterBytes += added;
+    }
+
+    public int getPdfPageCount() { return pdfPageCount; }
+    public boolean hasPdfText() { return pdfText; }
+
+    public void setPdfLayout(int pageCount, List<Integer> textPages, boolean hasText) {
+        pdfTextPages = List.copyOf(textPages);
+        pdfPageCount = pageCount;
+        pdfText = hasText;
+    }
+
+    /** Physical page opening a text chapter, or -1 when none was extracted. */
+    public int getPdfTextPage(int chapter) {
+        return chapter >= 0 && chapter < pdfTextPages.size() ? pdfTextPages.get(chapter) : -1;
+    }
+
+    /** Nearest earlier text chapter for a physical page, or -1 when there is no text. */
+    public int getPdfTextChapter(int page) {
+        if (pdfTextPages.isEmpty()) return -1;
+        int found = Collections.binarySearch(pdfTextPages, page);
+        return found >= 0 ? found : Math.max(0, -found - 2);
     }
 
     public int getTotalWords() {

@@ -206,13 +206,15 @@ public final class LibraryBackup {
                         || book.getTitle() == null || book.getAuthor() == null || book.getFormat() == null
                         || book.getSeries() == null || book.getDescription() == null
                         || !Double.isFinite(book.getProgressPercent()) || book.getProgressPercent() < 0
-                        || book.getProgressPercent() > 100 || book.getTextOffset() < -1) {
+                        || book.getProgressPercent() > 100 || book.getTextOffset() < -1 || book.getPdfPage() < -1
+                        || book.isPdfPageView() && book.getPdfPage() < 0) {
                     throw new IOException("Некорректная книга в архиве.");
                 }
             }
             LibraryStorageService.verifyCollections(catalog, ids);
             for (var bookmark : catalog.bookmarks) {
-                if (!ProgressStore.validId(bookmark.getId()) || !ProgressStore.validId(bookmark.getBookId())) {
+                if (!ProgressStore.validId(bookmark.getId()) || !ProgressStore.validId(bookmark.getBookId())
+                        || bookmark.getPdfPage() < -1) {
                     throw new IOException("Некорректная закладка в архиве.");
                 }
             }

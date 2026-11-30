@@ -173,8 +173,9 @@ public class StatsAndNotesPanel extends JPanel {
                 BorderFactory.createEmptyBorder(10, 12, 10, 12)
         ));
 
-        JLabel info = new JLabel("<html><b>" + escapeHtml(bm.getBookTitle()) + "</b> — " + escapeHtml(bm.getChapterTitle())
-                + " (стр. " + (bm.getPageIndex() + 1) + ")<br/>"
+        String place = bm.getPdfPage() >= 0 ? "Страница PDF " + (bm.getPdfPage() + 1)
+                : escapeHtml(bm.getChapterTitle()) + " (стр. " + (bm.getPageIndex() + 1) + ")";
+        JLabel info = new JLabel("<html><b>" + escapeHtml(bm.getBookTitle()) + "</b> — " + place + "<br/>"
                 + "<span style='font-size:11px;'>" + escapeHtml(bm.getLabel()) + " • " + bm.getFormattedDate() + "</span></html>");
         info.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         info.setForeground(currentTheme.getTextPrimary());
@@ -185,7 +186,7 @@ public class StatsAndNotesPanel extends JPanel {
         JButton goBtn = ModernUiFactory.createFlatButton("Перейти", currentTheme);
         goBtn.addActionListener(e -> onJumpToBookPosition.accept(bm.getBookId(),
                 new ReadingPosition(bm.getChapterIndex(), bm.getPageIndex(), bm.getScrollOffset(),
-                        bm.getTextOffset(), bm.getId())));
+                        bm.getTextOffset(), bm.getId(), bm.getPdfPage())));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
         delBtn.addActionListener(e -> {

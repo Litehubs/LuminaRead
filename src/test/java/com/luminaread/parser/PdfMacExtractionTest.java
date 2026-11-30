@@ -1,5 +1,6 @@
 package com.luminaread.parser;
 
+
 import org.junit.jupiter.api.Test;
 import com.luminaread.model.BookContent;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -22,9 +23,12 @@ class PdfMacExtractionTest {
         assertEquals(2, content.getChapters().size());
         var first = content.getChapters().get(0);
         assertTrue(first.getPlainText().contains("===LUMINA_PAGE_410==="), first.getPlainText());
-        assertTrue(PaginationEngine.paginateChapter(first, 600, false).stream()
-                .anyMatch(page -> page.contains("page_1.png")));
-        assertTrue(content.getChapters().get(1).getHtmlContent().contains("page_2.png"));
+        assertEquals(2, content.getPdfPageCount());
+        assertTrue(content.hasPdfText());
+        assertTrue(first.getHtmlContent().contains("===LUMINA_PAGE_410==="));
+        assertEquals(1, content.getPdfTextPage(1));
+        assertNotNull(content.getCoverImage());
+        assertNotNull(PdfPages.render(pdf, 1, 180));
         String text = content.getChapters().stream().map(ch -> ch.getPlainText()).reduce("", (a, b) -> a + b);
         assertTrue(text.contains("LuminaRead PDF test content."), text);
         assertFalse(text.contains("Connection invalid"));
