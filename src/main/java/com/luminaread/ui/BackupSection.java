@@ -122,7 +122,7 @@ final class BackupSection extends JPanel {
     }
 
     private static JFileChooser chooser(String title) {
-        var chooser = new JFileChooser();
+        var chooser = FileDialogs.create();
         chooser.setDialogTitle(title);
         chooser.setFileFilter(new FileNameExtensionFilter("Резервная копия ZIP", "zip"));
         return chooser;

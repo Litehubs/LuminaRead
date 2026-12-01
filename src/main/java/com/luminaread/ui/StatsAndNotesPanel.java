@@ -252,7 +252,7 @@ public class StatsAndNotesPanel extends JPanel {
     }
 
     private void exportNotesToFile() {
-        JFileChooser chooser = new JFileChooser();
+        JFileChooser chooser = FileDialogs.create();
         chooser.setDialogTitle("Экспорт цитат и закладок в файл Markdown");
         chooser.setSelectedFile(new File("LuminaRead_Quotes_and_Notes.md"));
         if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;

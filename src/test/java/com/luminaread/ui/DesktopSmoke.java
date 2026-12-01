@@ -34,6 +34,7 @@ import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
+import javax.swing.table.JTableHeader;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
@@ -519,6 +520,12 @@ public final class DesktopSmoke {
 
     private static void approveFile(String title, Path file) {
         var chooser = find(dialog(title), JFileChooser.class);
+        if (FileDialogs.isAqua(chooser)) {
+            var header = find(chooser, JTableHeader.class);
+            require(header != null && header.getDefaultRenderer() instanceof FileDialogs.FileHeader,
+                    "Aqua file dialog must paint each heading once");
+            require(header.getColumnModel().getColumnCount() == 2, "File dialog headings are missing");
+        }
         chooser.setSelectedFile(file.toFile());
         chooser.approveSelection();
     }

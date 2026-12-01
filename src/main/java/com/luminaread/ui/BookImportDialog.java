@@ -57,7 +57,7 @@ final class BookImportDialog {
 
     void chooseFiles() {
         if (focus()) return;
-        JFileChooser chooser = new JFileChooser();
+        JFileChooser chooser = FileDialogs.create();
         chooser.setDialogTitle("Выберите книги или документы для добавления в LuminaRead");
         chooser.setMultiSelectionEnabled(true);
         chooser.setFileFilter(new FileFilter() {
@@ -69,7 +69,7 @@ final class BookImportDialog {
 
     void chooseFolder() {
         if (focus()) return;
-        JFileChooser chooser = new JFileChooser();
+        JFileChooser chooser = FileDialogs.create();
         chooser.setDialogTitle("Выберите папку с книгами для автоматического импорта");
         chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
         if (chooser.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) {
