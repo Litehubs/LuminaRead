@@ -105,11 +105,73 @@ class ReaderPositionTest {
                 reopenedStorage.awaitWrites();
                 require(new LibraryStorageService().getBookmarks(reopened.getId()).get(0).getTextOffset() > 0,
                         "Opening a legacy bookmark must save its text anchor");
+                verifyScrollWinsOverIndex(readers[1], reopenedStorage, reopened, scrollField);
+                verifyOpeningKeepsCheckpoint(readers[1], reopenedStorage, reopened);
             } finally {
                 SwingUtilities.invokeAndWait(() -> {
                     for (ReaderPanel reader : readers) if (reader != null) reader.disposeResources();
                 });
             }
+        }
+
+        private static void verifyOpeningKeepsCheckpoint(ReaderPanel reader, LibraryStorageService storage, Book book)
+                throws Exception {
+            SwingUtilities.invokeAndWait(() -> {
+                reader.disposeResources();
+                book.setCurrentChapterIndex(3);
+                book.setCurrentPageInChapter(4);
+                storage.markOpened(book);
+            });
+            storage.flushProgress();
+            Book saved = new LibraryStorageService().findBook(book.getId());
+            require(saved.getCurrentChapterIndex() == 0 && saved.getCurrentPageInChapter() == 1
+                    && saved.getScrollOffset() == 100, "Opening saved a partially changed position");
+            require(saved.getLastOpenedTimestamp() == book.getLastOpenedTimestamp(), "Last-opened time was lost");
+        }
+
+        private static void verifyScrollWinsOverIndex(ReaderPanel reader, LibraryStorageService storage, Book book,
+                                                       Field scrollField) throws Exception {
+            var openPosition = ReaderPanel.class.getDeclaredMethod("goToPosition", ReadingPosition.class, String.class);
+            openPosition.setAccessible(true);
+            var anchorsField = ReaderPanel.class.getDeclaredField("anchors");
+            anchorsField.setAccessible(true);
+            var pageField = ReaderPanel.class.getDeclaredField("currentPageIndex");
+            pageField.setAccessible(true);
+            SwingUtilities.invokeAndWait(() -> {
+                storage.getSettings().setReadingMode(ReaderSettings.ReadingMode.PAGED);
+                storage.getSettings().setCharsPerPage(2800);
+                try {
+                    // This saved offset points into the first page once the new pagination is indexed.
+                    openPosition.invoke(reader, new ReadingPosition(0, 1, 0, 30, null), null);
+                } catch (ReflectiveOperationException ex) {
+                    throw new AssertionError(ex);
+                }
+                layout(reader);
+                var bar = scroll(reader, scrollField).getVerticalScrollBar();
+                require(!((ReaderAnchors) read(anchorsField, reader)).isReady() && read(pageField, reader).equals(1),
+                        "Expected an approximate position before the chapter index is ready");
+                require(bar.getMaximum() - bar.getVisibleAmount() >= 100, "Fixture must be scrollable");
+                bar.setValueIsAdjusting(true);
+                bar.setValue(100);
+                bar.setValueIsAdjusting(false);
+            });
+
+            var ready = new boolean[1];
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                SwingUtilities.invokeAndWait(() -> {
+                    ready[0] = ((ReaderAnchors) read(anchorsField, reader)).isReady();
+                    if (ready[0]) {
+                        require(read(pageField, reader).equals(1), "Indexing moved the reader to the old page");
+                        require(scroll(reader, scrollField).getVerticalScrollBar().getValue() == 100,
+                                "Indexing moved the viewport after manual scroll");
+                        require(book.getTextOffset() > 30, "The new scroll position was not captured");
+                    }
+                });
+                if (ready[0]) return;
+                Thread.sleep(20);
+            }
+            throw new AssertionError("Chapter index did not finish");
         }
 
         private static ReaderPanel createReader(LibraryStorageService storage) {

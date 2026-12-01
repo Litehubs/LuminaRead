@@ -15,6 +15,7 @@ public class Book implements Serializable {
     private String language;
     private String description;
     private volatile String filePath;
+    private volatile String contentFingerprint;
     private String format;
     private byte[] coverImage;
 
@@ -49,6 +50,28 @@ public class Book implements Serializable {
         this.lastOpenedTimestamp = 0L;
     }
 
+    private Book(Book source) {
+        id = source.id;
+        title = source.title;
+        author = source.author;
+        series = source.series;
+        language = source.language;
+        description = source.description;
+        filePath = source.filePath;
+        format = source.format;
+        coverImage = source.coverImage;
+        favorite = source.favorite;
+        tags = new ArrayList<>(source.tags);
+        addedTimestamp = source.addedTimestamp;
+        totalWords = source.totalWords;
+        setContentFingerprint(source.getContentFingerprint());
+    }
+
+    /** The library attaches the last published reading checkpoint to this catalog copy. */
+    public Book copyMetadata() {
+        return new Book(this);
+    }
+
     public String getId() { return id; }
     public String getTitle() { return title; }
     public void setTitle(String title) {
@@ -75,6 +98,9 @@ public class Book implements Serializable {
 
     public String getFilePath() { return filePath; }
     public void setFilePath(String filePath) { this.filePath = filePath; }
+
+    public String getContentFingerprint() { return contentFingerprint; }
+    public void setContentFingerprint(String fingerprint) { contentFingerprint = fingerprint; }
 
     public String getFormat() { return format; }
     public void setFormat(String format) { this.format = format != null ? format.toUpperCase() : "TXT"; }

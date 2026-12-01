@@ -92,6 +92,46 @@ class LibraryBackupTest {
         assertEquals(25, new LibraryStorageService(home).getAllBooks().get(0).getTextOffset());
     }
 
+    @Test void archiveUsesThePublishedPositionEvenWhileTheViewportMoves() throws Exception {
+        var library = new LibraryStorageService(home.resolve("source"));
+        var file = Files.writeString(home.resolve("book.txt"), "A readable example.");
+        var book = library.importBookFile(file.toFile(), false);
+        book.setCurrentChapterIndex(3);
+        book.setCurrentPageInChapter(4);
+        book.setScrollOffset(75);
+        book.setTextOffset(180);
+        library.saveProgress(book);
+
+        book.setCurrentChapterIndex(9);
+        book.setScrollOffset(0);
+        var archive = home.resolve("checkpoint.zip");
+        new LibraryBackup(library).exportTo(archive, true);
+
+        Path fresh = home.resolve("fresh");
+        var restore = new LibraryBackup(new LibraryStorageService(fresh));
+        restore.stageRestore(archive, restore.inspect(archive));
+        var restored = new LibraryStorageService(fresh).findBook(book.getId());
+        assertEquals(3, restored.getCurrentChapterIndex());
+        assertEquals(4, restored.getCurrentPageInChapter());
+        assertEquals(75, restored.getScrollOffset());
+        assertEquals(180, restored.getTextOffset());
+    }
+
+    @Test void cancelledExportDoesNotPublishAnIncompleteArchive() throws Exception {
+        var library = new LibraryStorageService(home);
+        var file = Files.writeString(home.resolve("book.txt"), "A readable example.");
+        library.importBookFile(file.toFile(), false);
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        Path archive = home.resolve("cancelled.zip");
+
+        assertThrows(java.io.InterruptedIOException.class,
+                () -> new LibraryBackup(library).exportTo(archive, true, cancelled::get, percent -> cancelled.set(true)));
+        assertFalse(Files.exists(archive));
+        try (var files = Files.list(home)) {
+            assertFalse(files.anyMatch(path -> path.getFileName().toString().startsWith(".luminaread-backup-")));
+        }
+    }
+
     @Test void metadataOnlyCopyUsesRelocationForFilesMissingInTheNewProfile() throws Exception {
         var library = new LibraryStorageService(home.resolve("source"));
         var file = Files.writeString(home.resolve("book.txt"), "Book");
@@ -122,6 +162,7 @@ class LibraryBackupTest {
         assertEquals(preview, backup.inspect(archive));
 
         book.setTextOffset(5);
+        library.saveProgress(book);
         var different = home.resolve("second.zip");
         backup.exportTo(different, false);
         assertThrows(IOException.class, () -> backup.stageRestore(different, preview));

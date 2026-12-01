@@ -10,6 +10,7 @@ import com.luminaread.util.HtmlSanitizer;
 import java.io.File;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -54,6 +55,9 @@ public class TxtMarkdownParser implements BookParser {
         byte[] bytes = BoundedInput.read(file.toPath(), 64 * 1024 * 1024);
         String rawText = CharsetDetector.decodeBytes(bytes);
         String format = BookFormat.textFormat(bytes, BookFormat.fromName(file));
+        if (!"RTF".equals(format) && !BookText.hasTextCharacters(rawText)) {
+            throw new IOException("Файл не содержит читаемого текста: " + file.getName());
+        }
 
         BookContent content = new BookContent();
         content.setTitle(stripExt(file.getName()));

@@ -4,6 +4,7 @@ import com.luminaread.model.Book;
 import com.luminaread.service.LibraryStorageService;
 
 import javax.swing.JFileChooser;
+import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.util.concurrent.CompletionException;
@@ -26,10 +27,18 @@ final class BookFileRecovery {
             return;
         }
         var path = chooser.getSelectedFile().toPath();
+        boolean legacy = book.getContentFingerprint() == null;
+        if (legacy && JOptionPane.showConfirmDialog(owner,
+                "Книга добавлена в старой версии LuminaRead. Проверить совпадение файлов автоматически нельзя.\n"
+                        + "Вы подтверждаете, что это та же книга и то же издание?",
+                "Подтвердите файл книги", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) {
+            return;
+        }
+        if (selection != request) return;
         saving.run();
         library.writeAsync(() -> {
             try {
-                library.relocateBook(book, path);
+                library.relocateBook(book, path, legacy);
             } catch (Exception ex) {
                 throw new CompletionException(ex);
             }

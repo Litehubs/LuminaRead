@@ -95,14 +95,24 @@ class DownloadRecoveryTest {
         var tasks = catalog.getDownloadTasks();
         assertEquals(1, reopened.getAllBooks().size());
         assertEquals(1, tasks.size());
-        assertEquals(original.getId(), tasks.get(0).getImportedBook().getId());
+        assertEquals(original.getId(), tasks.get(0).getImportedBookId());
         assertEquals(DownloadTask.Status.COMPLETED, tasks.get(0).getStatus());
 
         // A finished entry restores history without bringing back a deliberately removed book.
         reopened.removeBook(reopened.getAllBooks().get(0), false);
         var restarted = new OnlineCatalogService();
-        restarted.recoverDownloads(new LibraryStorageService(home));
+        var afterRemoval = new LibraryStorageService(home);
+        restarted.recoverDownloads(afterRemoval);
         assertEquals(DownloadTask.Status.COMPLETED, restarted.getDownloadTasks().get(0).getStatus());
-        assertNull(restarted.getDownloadTasks().get(0).getImportedBook());
+        var finished = restarted.getDownloadTasks().get(0);
+        assertNull(afterRemoval.findBook(finished.getImportedBookId()));
+        assertThrows(java.io.IOException.class, () -> restarted.downloadAndImportBook(finished, afterRemoval, null));
+        assertTrue(afterRemoval.getAllBooks().isEmpty());
+        var bookmark = new com.luminaread.model.Bookmark(original.getId(), "Book", 0, "", 0, 0, "", "");
+        var quote = new com.luminaread.model.Highlight(original.getId(), "Book", 0, "", "Quote", "", "#abc");
+        assertThrows(IllegalStateException.class, () -> afterRemoval.addBookmark(bookmark));
+        assertThrows(IllegalStateException.class, () -> afterRemoval.addHighlight(quote));
+        assertTrue(afterRemoval.getBookmarks(null).isEmpty());
+        assertTrue(afterRemoval.getHighlights(null).isEmpty());
     }
 }

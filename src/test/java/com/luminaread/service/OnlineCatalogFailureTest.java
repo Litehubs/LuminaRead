@@ -197,7 +197,7 @@ class OnlineCatalogFailureTest {
             assertEquals(com.luminaread.model.DownloadTask.Status.FAILED, task.getStatus());
             assertTrue(task.getErrorMessage().contains("Файл скачан"));
             assertTrue(task.getSavedFile().isFile());
-            assertNull(task.getImportedBook());
+            assertNull(task.getImportedBookId());
 
             var reopened = new LibraryStorageService(home);
             var restarted = new OnlineCatalogService();
@@ -207,7 +207,7 @@ class OnlineCatalogFailureTest {
             var recovered = restarted.getDownloadTasks().get(0);
             assertEquals(task.getId(), recovered.getId());
             assertEquals(com.luminaread.model.DownloadTask.Status.COMPLETED, recovered.getStatus());
-            assertEquals(task.getSavedFile().getAbsolutePath(), recovered.getImportedBook().getFilePath());
+            assertEquals(task.getSavedFile().getAbsolutePath(), reopened.findBook(recovered.getImportedBookId()).getFilePath());
 
             restarted.clearLibraryDownloads(reopened);
             var afterClear = new OnlineCatalogService();
@@ -218,7 +218,7 @@ class OnlineCatalogFailureTest {
             var success = catalog.createLibraryDownload("other book", "TXT", url);
             assertNotNull(catalog.downloadAndImportBook(success, new LibraryStorageService(home), null));
             assertEquals(com.luminaread.model.DownloadTask.Status.COMPLETED, success.getStatus());
-            assertNotNull(success.getImportedBook());
+            assertNotNull(success.getImportedBookId());
         } finally {
             server.stop(0);
         }

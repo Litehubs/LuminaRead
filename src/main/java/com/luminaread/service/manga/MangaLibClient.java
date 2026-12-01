@@ -135,7 +135,7 @@ public class MangaLibClient {
                         String chTitle = str(c.get("name"));
                         String branchId = firstOpenBranchId(c.get("branches"));
                         String chId = slugUrl + "|" + vol + "|" + num + "|" + branchId;
-                        chapters.add(new MangaChapter(chId, num, chTitle, "ru", MGL_SOURCE));
+                        chapters.add(new MangaChapter(chId, vol, num, chTitle, "ru", MGL_SOURCE));
                     }
                 }
             }

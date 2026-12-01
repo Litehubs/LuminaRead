@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 
 final class DownloadsSection extends JPanel {
     private final OnlineCatalogService catalog;
+    private final LibraryStorageService library;
     private final DownloadJobs jobs;
     private final Consumer<Book> openBook;
     private final Runnable downloadListener = this::refresh;
@@ -23,6 +24,7 @@ final class DownloadsSection extends JPanel {
 
     DownloadsSection(OnlineCatalogService catalog, LibraryStorageService library, Consumer<Book> openBook) {
         this.catalog = catalog;
+        this.library = library;
         this.jobs = new DownloadJobs(catalog, library);
         this.openBook = openBook;
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -154,9 +156,13 @@ final class DownloadsSection extends JPanel {
         bar.setPreferredSize(new Dimension(210, 22));
         rightCol.add(bar);
 
-        if (task.getStatus() == DownloadTask.Status.COMPLETED && task.getImportedBook() != null) {
+        if (task.getStatus() == DownloadTask.Status.COMPLETED && library.findBook(task.getImportedBookId()) != null) {
             JButton openBtn = ModernUiFactory.createPrimaryButton("Читать книгу", theme);
-            openBtn.addActionListener(e -> openBook.accept(task.getImportedBook()));
+            openBtn.addActionListener(e -> {
+                Book book = library.findBook(task.getImportedBookId());
+                if (book != null) openBook.accept(book);
+                else refresh();
+            });
             rightCol.add(openBtn);
         } else if (task.getStatus() == DownloadTask.Status.FAILED && task.getSavedFile() != null) {
             JButton retry = ModernUiFactory.createFlatButton("Повторить импорт", theme);

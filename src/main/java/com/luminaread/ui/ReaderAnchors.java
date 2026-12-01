@@ -50,6 +50,10 @@ final class ReaderAnchors {
         return new Target(low, offset - starts[low]);
     }
 
+    int pageLength(int page) {
+        return starts[page + 1] - starts[page];
+    }
+
     int capture(int page, Document doc, int position) {
         try {
             if (page > 0 && !indexed) return -1;
@@ -79,6 +83,10 @@ final class ReaderAnchors {
         int length = indexed ? starts[page + 1] - starts[page] : weight(text, text.length());
         int last = Math.min(length, end - starts[page]);
         if (first >= last) return null;
+        return documentRange(text, first, last);
+    }
+
+    static ReaderTextSearch.Range documentRange(String text, int first, int last) {
         int from = modelOffset(text, first);
         int to = modelOffset(text, last - 1);
         return from >= 0 && to >= from ? new ReaderTextSearch.Range(from, to + 1) : null;
@@ -96,12 +104,20 @@ final class ReaderAnchors {
     }
 
     private static int weight(String text, int end) {
+        return weight(text, 0, end);
+    }
+
+    static int weight(String text, int start, int end) {
         int count = 0;
-        for (int i = 0; i < end; i++) if (visible(text.charAt(i))) count++;
+        for (int i = start; i < end; i++) if (visible(text.charAt(i))) count++;
         return count;
     }
 
     private static boolean visible(char ch) {
-        return !Character.isWhitespace(ch) && !Character.isSpaceChar(ch) && ch != '\ufffc';
+        return !isWhitespace(ch) && ch != '\ufffc';
+    }
+
+    static boolean isWhitespace(char ch) {
+        return Character.isWhitespace(ch) || Character.isSpaceChar(ch) || ch == '\u0085';
     }
 }

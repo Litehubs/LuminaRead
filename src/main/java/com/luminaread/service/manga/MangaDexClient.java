@@ -115,12 +115,12 @@ public class MangaDexClient {
 
     private static MangaChapter readChapter(String id, Map<?, ?> attributes, Object relationships) {
         String number = str(attributes.get("chapter"));
-        if (number.isEmpty()) number = str(attributes.get("volume"));
+        String volume = str(attributes.get("volume"));
         String title = str(attributes.get("title"));
         String language = str(attributes.get("translatedLanguage"));
         String group = extractScanlationGroupName(relationships);
         if (!group.isEmpty()) title = title.isEmpty() ? "[" + group + "]" : title + " [" + group + "]";
-        return new MangaChapter(id, number, title, language, MD_SOURCE);
+        return new MangaChapter(id, volume, number, title, language, MD_SOURCE);
     }
 
     public List<String> fetchPageUrls(MangaChapter chapter) {

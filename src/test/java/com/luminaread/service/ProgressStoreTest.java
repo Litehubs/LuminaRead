@@ -50,6 +50,7 @@ class ProgressStoreTest {
         var storage = new LibraryStorageService(home);
         var book = importBook(storage);
         book.setScrollOffset(27);
+        storage.saveProgress(book);
         storage.saveState();
         book.setScrollOffset(41);
         book.setProgressPercent(85);

@@ -32,24 +32,33 @@ final class BookFormat {
             if (header.length >= 4) {
                 if (header[0] == '%' && header[1] == 'P' && header[2] == 'D' && header[3] == 'F') return "PDF";
                 if (zipHeader(header)) return archiveFormat(file, suffix);
-                return textFormat(header, suffix);
+            }
+            if (header.length > 0) {
+                String textSuffix = file.getName().indexOf('.') < 0 ? "TXT" : suffix;
+                String format = textFormat(header, textSuffix);
+                if (format != null) return format;
             }
         } catch (IOException ex) {
             LOG.log(Level.FINE, "Не удалось определить формат по содержимому файла", ex);
         }
-        return suffix;
+        return isTextSuffix(suffix) ? null : suffix;
     }
 
     static String textFormat(byte[] bytes, String suffix) {
         byte[] header = bytes.length <= HEADER_BYTES ? bytes : Arrays.copyOf(bytes, HEADER_BYTES);
         String text = CharsetDetector.decodeBytes(header);
         if (text.startsWith("{\\rtf1")) return "RTF";
+        if (!BookText.hasTextCharacters(text)) return null;
         var prolog = PROLOG.matcher(text);
         int offset = 0;
         while (prolog.region(offset, text.length()).lookingAt()) offset = prolog.end();
         var root = ROOT.matcher(text).region(offset, text.length());
         if (root.lookingAt()) return root.group(1).equalsIgnoreCase("fictionbook") ? "FB2" : "HTML";
         return suffix;
+    }
+
+    private static boolean isTextSuffix(String suffix) {
+        return "TXT".equals(suffix) || "MD".equals(suffix) || "HTML".equals(suffix) || "RTF".equals(suffix);
     }
 
     static boolean zipHeader(byte[] bytes) {
@@ -68,6 +77,7 @@ final class BookFormat {
             case "epub" -> "EPUB";
             case "pdf" -> "PDF";
             case "cbz" -> "CBZ";
+            case "txt" -> "TXT";
             case "md", "markdown" -> "MD";
             case "htm", "html" -> "HTML";
             case "rtf" -> "RTF";
@@ -94,6 +104,6 @@ final class BookFormat {
         if (fb2) return "FB2.ZIP";
         if (xhtml) return "EPUB";
         if (images) return "CBZ";
-        return "EPUB".equals(suffix) || "CBZ".equals(suffix) ? suffix : "FB2.ZIP";
+        return "EPUB".equals(suffix) || "CBZ".equals(suffix) || "FB2.ZIP".equals(suffix) ? suffix : null;
     }
 }

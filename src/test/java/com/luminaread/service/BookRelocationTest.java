@@ -66,13 +66,34 @@ class BookRelocationTest {
 
         Files.delete(original);
         Path wrong = Files.writeString(home.resolve("wrong.html"), "<html><body>Other edition</body></html>");
+        Path anotherEdition = Files.writeString(home.resolve("different.txt"), "A different edition.");
         Path empty = Files.createFile(home.resolve("empty.txt"));
         byte[] state = Files.readAllBytes(home.resolve(".luminaread/library_state.bin"));
-        for (Path candidate : new Path[]{other, wrong, empty, home}) {
+        for (Path candidate : new Path[]{other, wrong, anotherEdition, empty, home}) {
             assertThrows(IOException.class, () -> library.relocateBook(book, candidate), candidate.toString());
             assertEquals(saved, book.getFilePath());
         }
+        assertThrows(IOException.class, () -> library.relocateBook(book, anotherEdition, true));
         assertArrayEquals(state, Files.readAllBytes(home.resolve(".luminaread/library_state.bin")));
+    }
+
+    @Test void anOldBookRequiresConfirmationAndRemembersItsFirstVerifiedFile() throws Exception {
+        var library = new LibraryStorageService(home);
+        Path original = Files.writeString(home.resolve("book.txt"), "A book.");
+        var book = library.importBookFile(original.toFile(), false);
+        book.setContentFingerprint(null);
+        library.saveState();
+        var reopened = new LibraryStorageService(home);
+        var legacy = reopened.getAllBooks().get(0);
+        Path moved = Files.move(original, home.resolve("moved.txt"));
+
+        assertThrows(IOException.class, () -> reopened.relocateBook(legacy, moved));
+        assertEquals(original.toString(), legacy.getFilePath());
+        assertNull(legacy.getContentFingerprint());
+
+        reopened.relocateBook(legacy, moved, true);
+        assertEquals(moved.toRealPath().toString(), legacy.getFilePath());
+        assertEquals(BookFingerprint.read(moved), new LibraryStorageService(home).getAllBooks().get(0).getContentFingerprint());
     }
 
     @Test void rollsBackThePathIfSavingFails() throws Exception {

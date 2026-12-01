@@ -353,7 +353,8 @@ public class OnlineCatalogPanel extends JPanel {
             if (isShowing() && JOptionPane.showConfirmDialog(this,
                     "Открыть скачанную книгу «" + imported.getTitle() + "»?",
                     "Книга добавлена в библиотеку", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
-                if (!disposed) onBookDownloadedAndOpen.accept(imported);
+                Book book = storageService.findBook(imported.getId());
+                if (!disposed && book != null) onBookDownloadedAndOpen.accept(book);
             }
         }, error -> refreshDownloadProgress());
     }

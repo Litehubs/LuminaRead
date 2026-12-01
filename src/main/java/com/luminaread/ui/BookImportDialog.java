@@ -12,7 +12,6 @@ import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
-import javax.swing.filechooser.FileFilter;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dialog;
@@ -60,10 +59,7 @@ final class BookImportDialog {
         JFileChooser chooser = FileDialogs.create();
         chooser.setDialogTitle("Выберите книги или документы для добавления в LuminaRead");
         chooser.setMultiSelectionEnabled(true);
-        chooser.setFileFilter(new FileFilter() {
-            @Override public boolean accept(File file) { return file.isDirectory() || BookImport.supports(file); }
-            @Override public String getDescription() { return "Книги и документы"; }
-        });
+        // Check the selected file contents in the import worker, outside the chooser's paint path.
         if (chooser.showOpenDialog(owner) == JFileChooser.APPROVE_OPTION) importFiles(chooser.getSelectedFiles());
     }
 
@@ -108,7 +104,6 @@ final class BookImportDialog {
         status.setForeground(palette.getTextPrimary());
         status.setPreferredSize(new Dimension(360, status.getPreferredSize().height));
         JProgressBar bar = new JProgressBar();
-        ModernUiFactory.styleProgressBar(bar, palette);
         ModernUiFactory.styleProgressBar(bar, palette);
         bar.setStringPainted(true);
         bar.setIndeterminate(true);

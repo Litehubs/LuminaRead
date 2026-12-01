@@ -3,6 +3,7 @@ package com.luminaread.service;
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
+import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.manga.MangaDexClient;
 import com.luminaread.service.manga.MangaLibClient;
 import com.luminaread.service.manga.MangaStateRepository;
@@ -159,6 +160,10 @@ public class MangaService implements IMangaService {
                                            Map<String, String> lastReadChapterMap,
                                            Map<String, String> readerPrefs) {
         stateRepository.loadState(favorites, history, lastReadChapterMap, readerPrefs);
+    }
+
+    @Override public CatalogPreferences preferences() {
+        return new CatalogPreferences(stateRepository.getStateFilePath());
     }
 
     public MangaLibClient getMangaLibClient() {
