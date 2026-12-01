@@ -16,10 +16,12 @@ import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Image;
 import java.awt.Taskbar;
@@ -53,8 +55,9 @@ public class MainWindow extends JFrame {
     private final LibraryStorageService storageService;
     private final SidebarPanel sidebarPanel = new SidebarPanel(this::switchView);
     private final MotionSurface workspace = new MotionSurface();
+    private final HoverTracker hover = new HoverTracker(this);
     private final CardLayout viewCards = new CardLayout();
-    private final JPanel contentCardsPanel = new JPanel(viewCards);
+    private final WorkspaceBackdrop contentCardsPanel = new WorkspaceBackdrop(viewCards);
 
     private final LibraryPanel libraryPanel;
     private final ContinueReadingPanel continuePanel;
@@ -82,6 +85,7 @@ public class MainWindow extends JFrame {
         super("LuminaRead — Книги, манга и ранобэ");
         this.storageService = storageService;
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
+        DialogColors.apply(currentTheme);
 
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setSize(1280, 840);
@@ -177,6 +181,11 @@ public class MainWindow extends JFrame {
         setupDragAndDropImport();
 
         addWindowListener(new WindowAdapter() {
+            @Override public void windowOpened(WindowEvent event) {
+                hover.attach();
+                hover.refreshSoon();
+            }
+
             @Override
             public void windowClosing(WindowEvent e) {
                 if (!isEnabled() || libraryPanel.focusImport()) return;
@@ -207,12 +216,18 @@ public class MainWindow extends JFrame {
             }
             @Override
             public void windowClosed(WindowEvent e) {
+                hover.detach();
                 disposeReadingResources();
             }
         });
 
         addWindowFocusListener(new WindowAdapter() {
-            @Override public void windowGainedFocus(WindowEvent event) { focusCurrentView(); }
+            @Override public void windowGainedFocus(WindowEvent event) {
+                focusCurrentView();
+                hover.refreshSoon();
+            }
+
+            @Override public void windowLostFocus(WindowEvent event) { hover.clear(); }
         });
 
         applyGlobalTheme(currentTheme);
@@ -236,6 +251,7 @@ public class MainWindow extends JFrame {
         boolean enabled = !storageService.getSettings().isReduceMotion()
                 && !Boolean.getBoolean("luminaread.reduceMotion");
         workspace.setAnimationsEnabled(enabled);
+        contentCardsPanel.setAnimationsEnabled(enabled);
         sidebarPanel.setAnimationsEnabled(enabled);
         readerPanel.setAnimationsEnabled(enabled);
         libraryPanel.setAnimationsEnabled(enabled);
@@ -275,6 +291,7 @@ public class MainWindow extends JFrame {
     }
 
     private void showView(String viewKey, boolean loadCatalog) {
+        boolean changed = !viewKey.equals(currentView);
         if (VIEW_MANGA.equals(currentView) && !VIEW_MANGA.equals(viewKey)) {
             mangaPanel.stopAutoScroll();
             mangaPanel.cancelViewTransition();
@@ -302,7 +319,9 @@ public class MainWindow extends JFrame {
         }
         sidebarPanel.setVisible(!VIEW_READER.equals(viewKey));
         viewCards.show(contentCardsPanel, viewKey);
+        contentCardsPanel.showView(VIEW_READER.equals(viewKey), changed);
         sidebarPanel.select(viewKey);
+        hover.refreshSoon();
         pendingFocusView = viewKey;
         javax.swing.SwingUtilities.invokeLater(this::focusCurrentView);
     }
@@ -492,7 +511,9 @@ public class MainWindow extends JFrame {
 
     private void applyPalette(ThemePalette theme) {
         this.currentTheme = theme;
+        DialogColors.apply(theme);
         workspace.setBackground(theme.getBackground());
+        contentCardsPanel.applyTheme(theme);
         sidebarPanel.applyTheme(theme);
         libraryPanel.applyTheme(theme);
         continuePanel.applyTheme(theme);
@@ -502,6 +523,13 @@ public class MainWindow extends JFrame {
         settingsPanel.applyTheme(theme);
         ranobePanel.applyTheme(theme);
         mangaPanel.applyTheme(theme);
+        applyScrollColors(contentCardsPanel, theme);
     }
 
+    private static void applyScrollColors(Container parent, ThemePalette theme) {
+        if (parent instanceof JScrollPane pane) ModernUiFactory.styleScrollPane(pane, theme);
+        for (Component child : parent.getComponents()) {
+            if (child instanceof Container container) applyScrollColors(container, theme);
+        }
+    }
 }

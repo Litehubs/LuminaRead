@@ -4,11 +4,13 @@ import com.luminaread.model.Book;
 import com.luminaread.util.WeightedCache;
 
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.JComboBox;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JProgressBar;
+import javax.swing.JScrollPane;
+import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.UIManager;
 import java.awt.BasicStroke;
@@ -37,18 +39,20 @@ public final class ModernUiFactory {
         return label;
     }
 
-    static void applyReadableComboColors(JComboBox<?> combo) {
-        combo.setRenderer(new DefaultListCellRenderer() {
-            @Override public Component getListCellRendererComponent(javax.swing.JList<?> list, Object value,
-                    int index, boolean selected, boolean hasFocus) {
-                putClientProperty("html.disable", Boolean.TRUE);
-                JLabel label = (JLabel) super.getListCellRendererComponent(list, value, index, selected, hasFocus);
-                label.setOpaque(true);
-                label.setBackground(selected ? new Color(49, 67, 129) : new Color(242, 244, 249));
-                label.setForeground(selected ? Color.WHITE : new Color(25, 30, 41));
-                return label;
-            }
-        });
+    static void styleComboBox(JComboBox<?> combo, ThemePalette theme) {
+        ControlStyle.combo(combo, theme);
+    }
+
+    static void styleProgressBar(JProgressBar bar, ThemePalette theme) {
+        ControlStyle.progress(bar, theme);
+    }
+
+    static void styleScrollPane(JScrollPane pane, ThemePalette theme) {
+        ControlStyle.scroll(pane, theme);
+    }
+
+    static void styleSlider(JSlider slider, ThemePalette theme) {
+        ControlStyle.slider(slider, theme);
     }
 
     private static final WeightedCache<CoverSize, Cover> COVER_CACHE = new WeightedCache<>(256, 8L * 1024 * 1024);
@@ -63,28 +67,15 @@ public final class ModernUiFactory {
                     && author.equals(book.getAuthor()) && format.equals(book.getFormat());
         }
     }
-    private static final String UI_FONT_FAMILY = detectBestUiFontFamily();
+    private static final Font UI_FONT = detectUiFont();
     private static final String SERIF_FONT_FAMILY = detectBestSerifFontFamily();
 
     private ModernUiFactory() {}
 
-    private static String detectBestUiFontFamily() {
-        try {
-            if (!GraphicsEnvironment.isHeadless()) {
-                String[] available = GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ROOT);
-                Set<String> set = new HashSet<>(Arrays.asList(available));
-
-                String[] preferred = {"Verdana", "Trebuchet MS", "Tahoma", "Georgia", "DejaVu Sans", "SansSerif"};
-                for (String candidate : preferred) {
-                    if (set.contains(candidate)) {
-                        return candidate;
-                    }
-                }
-            }
-        } catch (Exception | LinkageError ex) {
-            logFallback("Не удалось определить системный шрифт", ex);
-        }
-        return "SansSerif";
+    private static Font detectUiFont() {
+        Font font = UIManager.getLookAndFeelDefaults().getFont("Label.font");
+        return font != null && font.canDisplayUpTo("Съешь ещё этих мягких французских булок") == -1
+                ? font : new Font(Font.SANS_SERIF, Font.PLAIN, 13);
     }
 
     private static String detectBestSerifFontFamily() {
@@ -123,7 +114,7 @@ public final class ModernUiFactory {
     }
 
     public static String getUiFontFamily() {
-        return UI_FONT_FAMILY;
+        return UI_FONT.getFamily();
     }
 
     public static String getSerifFontFamily() {
@@ -131,7 +122,7 @@ public final class ModernUiFactory {
     }
 
     public static Font uiFont(int style, int size) {
-        return new Font(UI_FONT_FAMILY, style, size);
+        return UI_FONT.deriveFont(style, (float) size);
     }
 
     public static Font serifFont(int style, int size) {
@@ -148,7 +139,7 @@ public final class ModernUiFactory {
             if (value instanceof javax.swing.plaf.FontUIResource) {
                 String keyStr = key.toString().toLowerCase(Locale.ROOT);
                 UIManager.put(key, new javax.swing.plaf.FontUIResource(
-                        keyStr.contains("title") || keyStr.contains("bold") || keyStr.contains("button") ? bold : regular));
+                        keyStr.contains("title") || keyStr.contains("bold") ? bold : regular));
             }
         }
     }
@@ -162,24 +153,16 @@ public final class ModernUiFactory {
 
     public static JButton createPrimaryButton(String text, ThemePalette theme) {
         JButton btn = new JButton(text);
-        btn.setFont(uiFont(Font.BOLD, 12));
-        btn.setForeground(Color.WHITE);
-        btn.setBackground(theme.getAccent());
-        btn.setOpaque(true);
-        btn.setBorderPainted(false);
-        btn.setFocusPainted(false);
+        btn.setFont(uiFont(Font.BOLD, 13));
         btn.setAlignmentX(Component.LEFT_ALIGNMENT);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setBorder(BorderFactory.createEmptyBorder(8, 14, 8, 14));
+        stylePrimaryButton(btn, theme);
         return btn;
     }
 
     public static JButton createFlatButton(String text, ThemePalette theme) {
         JButton btn = new JButton(text);
-
-        btn.setFont(uiFont(Font.BOLD, 12));
-        btn.setOpaque(true);
-        btn.setFocusPainted(false);
+        btn.setFont(uiFont(Font.PLAIN, 13));
         btn.setAlignmentX(Component.LEFT_ALIGNMENT);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         styleFlatButton(btn, theme);
@@ -187,12 +170,11 @@ public final class ModernUiFactory {
     }
 
     static void styleFlatButton(JButton button, ThemePalette theme) {
-        button.setForeground(theme.getTextPrimary());
-        button.setBackground(theme.getSurface());
-        button.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(theme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(6, 12, 6, 12)
-        ));
+        ControlStyle.button(button, theme, false);
+    }
+
+    static void stylePrimaryButton(JButton button, ThemePalette theme) {
+        ControlStyle.button(button, theme, true);
     }
 
     public static void styleTextField(JTextField field, ThemePalette theme) {
@@ -200,8 +182,11 @@ public final class ModernUiFactory {
         field.setBackground(theme.getCardBackground());
         field.setForeground(theme.getTextPrimary());
         field.setCaretColor(theme.getTextPrimary());
+        field.setSelectionColor(theme.getAccent());
+        field.setSelectedTextColor(theme.getTextOnAccent());
+        field.setDisabledTextColor(theme.getTextSecondary());
         field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(theme.getBorder(), 1, true),
+                BorderFactory.createLineBorder(theme.getControlBorder(), 1, true),
                 BorderFactory.createEmptyBorder(6, 10, 6, 10)
         ));
     }

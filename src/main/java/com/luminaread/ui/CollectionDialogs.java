@@ -15,17 +15,20 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.util.LinkedHashMap;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 final class CollectionDialogs {
     private final Component owner;
     private final LibraryStorageService library;
     private final Runnable changed;
+    private final Supplier<ThemePalette> theme;
 
-    CollectionDialogs(Component owner, LibraryStorageService library, Runnable changed) {
+    CollectionDialogs(Component owner, LibraryStorageService library, Runnable changed, Supplier<ThemePalette> theme) {
         this.owner = owner;
         this.library = library;
         this.changed = changed;
+        this.theme = theme;
     }
 
     void manage(String selectedId) {
@@ -68,18 +71,23 @@ final class CollectionDialogs {
             if (name != null) write(() -> library.createCollectionForBook(name, book.getId()));
             return;
         }
+        var palette = theme.get();
         var list = new JPanel();
+        list.setBackground(palette.getSurface());
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         var options = new LinkedHashMap<String, JCheckBox>();
         for (BookCollection collection : collections) {
             var check = new JCheckBox();
             check.putClientProperty("html.disable", true);
             check.setText(collection.name());
+            check.setOpaque(false);
+            check.setForeground(palette.getTextPrimary());
             check.setSelected(collection.bookIds().contains(book.getId()));
             options.put(collection.id(), check);
             list.add(check);
         }
         var scroll = new JScrollPane(list);
+        ModernUiFactory.styleScrollPane(scroll, palette);
         scroll.setPreferredSize(new Dimension(340, Math.min(250, list.getPreferredSize().height + 14)));
         if (JOptionPane.showConfirmDialog(owner, scroll, "Коллекции книги", JOptionPane.OK_CANCEL_OPTION)
                 == JOptionPane.OK_OPTION) {
@@ -91,6 +99,7 @@ final class CollectionDialogs {
 
     private String name(String title, String previous) {
         var field = new JTextField(previous, 24);
+        ModernUiFactory.styleTextField(field, theme.get());
         field.getAccessibleContext().setAccessibleName("Название коллекции");
         SwingUtilities.invokeLater(field::requestFocusInWindow);
         return JOptionPane.showConfirmDialog(owner, field, title, JOptionPane.OK_CANCEL_OPTION)

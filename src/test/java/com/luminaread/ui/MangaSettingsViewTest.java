@@ -14,7 +14,7 @@ class MangaSettingsViewTest {
     @Test void savedMaximumValuesCanOpenSettings() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var actions = new MangaSettingsView.Actions(v -> {}, v -> {}, (v, c) -> {}, v -> {}, v -> {}, v -> {}, v -> {}, v -> {});
-            var panel = MangaSettingsView.create(new MangaSettingsView.State(0, 1, 1800, 0, 180, 0, false), actions, () -> {});
+            var panel = MangaSettingsView.create(new MangaSettingsView.State(0, 1, 1800, 0, 180, 0, false), actions, () -> {}, ThemePalette.byId(null));
             assertEquals(1800, find(panel, JSlider.class).get(0).getValue());
             assertEquals(180, find(panel, JSlider.class).get(1).getValue());
         });
@@ -28,7 +28,7 @@ class MangaSettingsViewTest {
             var state = new MangaSettingsView.State(0, 1, 860, 0, 45, 0.0, false);
             var actions = new MangaSettingsView.Actions(mode::set, alignment::set, (v, center) -> { width.set(v); forceCenter.set(center); },
                     gap::set, speed::set, brightness::set, color::set, hide::set);
-            JPanel panel = MangaSettingsView.create(state, actions, () -> {});
+            JPanel panel = MangaSettingsView.create(state, actions, () -> {}, ThemePalette.byId(null));
             find(panel, JRadioButton.class).stream().filter(b -> b.getText().startsWith("📖")).findFirst().orElseThrow().doClick();
             find(panel, JRadioButton.class).stream().filter(b -> b.getText().equals("По ширине окна")).findFirst().orElseThrow().doClick();
             find(panel, JRadioButton.class).stream().filter(b -> b.getText().equals("8 px")).findFirst().orElseThrow().doClick();

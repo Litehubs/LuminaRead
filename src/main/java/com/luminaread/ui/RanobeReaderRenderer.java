@@ -43,6 +43,7 @@ final class RanobeReaderRenderer {
         styleSheet.addRule("body, p, div, span, li, blockquote, b, i, em, strong, font { color: " + textHex + "; }");
         styleSheet.addRule("p { margin-top: 0px; margin-bottom: 14px; text-indent: 1.8em; text-align: " + alignCss + "; color: " + textHex + "; }");
         styleSheet.addRule("h1, h2, h3, h4 { color: " + accHex + "; text-align: center; margin-top: 20px; margin-bottom: 14px; }");
+        styleSheet.addRule("a { color: " + accHex + "; text-decoration: underline; }");
         styleSheet.addRule("blockquote { border-left: 3px solid " + accHex + "; margin-left: 14px; padding-left: 12px; font-style: italic; color: " + textHex + "; }");
         styleSheet.addRule("img { max-width: 100%; height: auto; border-radius: 8px; margin: 12px 0; }");
 
@@ -50,6 +51,8 @@ final class RanobeReaderRenderer {
         textEditorPane.setBackground(bg);
         textEditorPane.setForeground(fg);
         textEditorPane.setCaretColor(fg);
+        textEditorPane.setSelectionColor(acc);
+        textEditorPane.setSelectedTextColor(UiColors.contrastingText(acc));
         textEditorPane.setFont(new Font(fontFamily, Font.PLAIN, fontSize));
         readerScrollPane.getViewport().setBackground(bg);
         readerScrollPane.setBackground(bg);

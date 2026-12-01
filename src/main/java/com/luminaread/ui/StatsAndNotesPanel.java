@@ -21,12 +21,13 @@ import javax.swing.JTextField;
 import javax.swing.Timer;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.GridLayout;
+import java.awt.Dimension;
 import java.io.File;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -44,6 +45,7 @@ public class StatsAndNotesPanel extends JPanel {
     private final Timer searchDelay = new Timer(150, event -> refreshNotes());
     private final NotesPages<Bookmark> bookmarkPages;
     private final NotesPages<Highlight> highlightPages;
+    private final JSplitPane splitPane;
     private ThemePalette currentTheme;
 
     public StatsAndNotesPanel(LibraryStorageService storageService,
@@ -53,13 +55,15 @@ public class StatsAndNotesPanel extends JPanel {
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 12));
+        setOpaque(false);
 
         JPanel topContainer = new JPanel(new BorderLayout(0, 10));
-        topContainer.setBorder(BorderFactory.createEmptyBorder(16, 22, 8, 22));
+        topContainer.setBorder(BorderFactory.createEmptyBorder(16, 0, 8, 0));
         topContainer.setOpaque(false);
 
         JPanel filters = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
         filters.setOpaque(false);
+        filters.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 22));
         searchLabel.setLabelFor(search);
         search.setToolTipText("Поиск по цитатам, заметкам и закладкам");
         collectionFilter.getAccessibleContext().setAccessibleName("Фильтр заметок по коллекции");
@@ -77,8 +81,9 @@ public class StatsAndNotesPanel extends JPanel {
         filters.add(exportBtn);
         filters.add(matches);
 
-        metricsGrid = new JPanel(new GridLayout(1, 5, 12, 0));
+        metricsGrid = new JPanel(new WrapLayout(FlowLayout.LEADING, 8, 8));
         metricsGrid.setOpaque(false);
+        metricsGrid.setBorder(BorderFactory.createEmptyBorder(0, 14, 0, 14));
 
         topContainer.add(metricsGrid, BorderLayout.NORTH);
         topContainer.add(filters, BorderLayout.CENTER);
@@ -86,7 +91,10 @@ public class StatsAndNotesPanel extends JPanel {
 
         bookmarkPages = new NotesPages<>("Закладки в книгах", "Закладки не найдены.", this::createBookmarkRow);
         highlightPages = new NotesPages<>("Цитаты и заметки", "Цитаты и заметки не найдены.", this::createHighlightRow);
-        JSplitPane splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, bookmarkPages, highlightPages);
+        splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, bookmarkPages, highlightPages);
+        splitPane.setUI(new BasicSplitPaneUI());
+        splitPane.setOpaque(false);
+        splitPane.setDividerSize(10);
         splitPane.setResizeWeight(0.45);
         splitPane.setBorder(BorderFactory.createEmptyBorder(0, 22, 20, 22));
         add(splitPane, BorderLayout.CENTER);
@@ -134,13 +142,11 @@ public class StatsAndNotesPanel extends JPanel {
     }
 
     private JPanel createMetricCard(String title, String bigValue, String subtitle) {
-        JPanel card = new JPanel();
+        BookCard card = new BookCard(0, currentTheme.getTextSecondary());
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
         card.setBackground(currentTheme.getCardBackground());
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(12, 14, 12, 14)
-        ));
+        card.setCardBorder(currentTheme.getBorder());
+        card.setBorder(BorderFactory.createEmptyBorder(13, 15, 13, 15));
 
         JLabel tLbl = new JLabel(title);
         tLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
@@ -149,7 +155,7 @@ public class StatsAndNotesPanel extends JPanel {
 
         JLabel vLbl = new JLabel(bigValue);
         vLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 20));
-        vLbl.setForeground(currentTheme.getAccent());
+        vLbl.setForeground(currentTheme.getAccentText());
         vLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel sLbl = new JLabel(subtitle);
@@ -162,16 +168,15 @@ public class StatsAndNotesPanel extends JPanel {
         card.add(vLbl);
         card.add(Box.createVerticalStrut(4));
         card.add(sLbl);
+        Dimension size = card.getPreferredSize();
+        card.setPreferredSize(new Dimension(Math.max(164, size.width), size.height));
         return card;
     }
 
     private JPanel createBookmarkRow(Bookmark bm) {
-        JPanel row = new JPanel(new BorderLayout(8, 4));
+        BookCard row = noteCard();
         row.setBackground(currentTheme.getCardBackground());
-        row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(10, 12, 10, 12)
-        ));
+        row.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
 
         String place = bm.getPdfPage() >= 0 ? "Страница PDF " + (bm.getPdfPage() + 1)
                 : escapeHtml(bm.getChapterTitle()) + " (стр. " + (bm.getPageIndex() + 1) + ")";
@@ -198,17 +203,17 @@ public class StatsAndNotesPanel extends JPanel {
         btns.add(delBtn);
 
         row.add(info, BorderLayout.CENTER);
-        row.add(btns, BorderLayout.EAST);
+        row.add(btns, BorderLayout.SOUTH);
         return row;
     }
 
     private JPanel createHighlightRow(Highlight hl) {
-        JPanel row = new JPanel(new BorderLayout(8, 4));
+        BookCard row = noteCard();
         row.setBackground(currentTheme.getCardBackground());
         Color markerColor = Color.decode(hl.getColorHex());
         row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(1, 6, 1, 1, markerColor),
-                BorderFactory.createEmptyBorder(10, 12, 10, 12)
+                BorderFactory.createMatteBorder(0, 4, 0, 0, markerColor),
+                BorderFactory.createEmptyBorder(10, 8, 10, 12)
         ));
 
         String notePart = hl.getNote().isBlank() ? "" : ("<br/><b>Заметка:</b> " + escapeHtml(hl.getNote()));
@@ -235,8 +240,15 @@ public class StatsAndNotesPanel extends JPanel {
         btns.add(delBtn);
 
         row.add(info, BorderLayout.CENTER);
-        row.add(btns, BorderLayout.EAST);
+        row.add(btns, BorderLayout.SOUTH);
         return row;
+    }
+
+    private BookCard noteCard() {
+        BookCard card = new BookCard(8, currentTheme.getTextSecondary());
+        card.setLayout(new BorderLayout(8, 6));
+        card.setCardBorder(currentTheme.getBorder());
+        return card;
     }
 
     private void exportNotesToFile() {
@@ -262,11 +274,15 @@ public class StatsAndNotesPanel extends JPanel {
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
         ModernUiFactory.styleTextField(search, theme);
         ModernUiFactory.styleFlatButton(exportBtn, theme);
+        ModernUiFactory.styleComboBox(collectionFilter, theme);
         searchLabel.setForeground(theme.getTextPrimary());
         matches.setForeground(theme.getTextSecondary());
+        if (splitPane.getUI() instanceof BasicSplitPaneUI ui) {
+            ui.getDivider().setBackground(theme.getBorder());
+            ui.getDivider().setBorder(BorderFactory.createEmptyBorder());
+        }
         bookmarkPages.applyTheme(theme);
         highlightPages.applyTheme(theme);
         refreshData();

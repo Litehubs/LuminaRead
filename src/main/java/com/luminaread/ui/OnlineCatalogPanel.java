@@ -34,14 +34,17 @@ public class OnlineCatalogPanel extends JPanel {
     private final OnlineCatalogService catalogService;
     private final Consumer<Book> onBookDownloadedAndOpen;
 
-    private final JPanel topSearchPanel;
     private final JTextField searchQueryField;
     private final JComboBox<String> sourceCombo;
     private final JComboBox<String> langCombo;
     private final JTextField customUrlField;
     private final JPanel resultsListPanel;
-    private final JScrollPane resultsScroll;
     private final JLabel statusLabel;
+    private final JLabel queryLabel = new JLabel("Книга или автор:");
+    private final JLabel urlLabel = new JLabel("Адрес каталога или файла:");
+    private final JButton searchBtn = new JButton("Найти книги");
+    private final JButton openOpdsBtn = new JButton("Открыть OPDS");
+    private final JButton directDownloadBtn = new JButton("Скачать файл");
     private final JProgressBar searchProgressBar;
     private final JProgressBar downloadProgressBar;
     private final JLabel downloadStatusLabel = ModernUiFactory.plainTextLabel("");
@@ -51,6 +54,7 @@ public class OnlineCatalogPanel extends JPanel {
     private boolean disposed;
     private long catalogGeneration;
     private final LatestSwingRequest<SearchResult> catalogRequests = new LatestSwingRequest<>();
+    private List<OnlineBookItem> displayedBooks;
 
     private ThemePalette currentTheme;
 
@@ -64,16 +68,18 @@ public class OnlineCatalogPanel extends JPanel {
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));
+        setOpaque(false);
 
-        topSearchPanel = new JPanel();
+        JPanel topSearchPanel = new JPanel();
         topSearchPanel.setLayout(new BoxLayout(topSearchPanel, BoxLayout.Y_AXIS));
-        topSearchPanel.setBorder(BorderFactory.createEmptyBorder(14, 22, 12, 22));
+        topSearchPanel.setBorder(BorderFactory.createEmptyBorder(14, 0, 12, 0));
+        topSearchPanel.setOpaque(false);
 
-        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        JPanel row1 = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
+        row1.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 22));
         row1.setOpaque(false);
 
-        searchQueryField = new JTextField("Достоевский", 20);
-        ModernUiFactory.styleTextField(searchQueryField, currentTheme);
+        searchQueryField = new JTextField("Достоевский", 16);
         searchQueryField.addActionListener(e -> executeCatalogSearch());
 
         sourceCombo = new JComboBox<>(new String[]{
@@ -84,35 +90,39 @@ public class OnlineCatalogPanel extends JPanel {
                 "Open Library",
                 "Standard Ebooks"
         });
-        sourceCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        sourceCombo.getAccessibleContext().setAccessibleName("Источник книг");
 
         langCombo = new JComboBox<>(new String[]{
                 "Все языки", "Русский (ru)", "English (en)", "Deutsch (de)", "Français (fr)"
         });
-        langCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        langCombo.getAccessibleContext().setAccessibleName("Язык книг");
 
-        JButton searchBtn = ModernUiFactory.createPrimaryButton("Найти книги", currentTheme);
         searchBtn.addActionListener(e -> executeCatalogSearch());
 
-        row1.add(new JLabel("Книга или автор:"));
-        row1.add(searchQueryField);
-        row1.add(sourceCombo);
-        row1.add(langCombo);
-        row1.add(searchBtn);
+        queryLabel.setLabelFor(searchQueryField);
+        JPanel query = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        query.setOpaque(false);
+        query.add(queryLabel);
+        query.add(searchQueryField);
+        query.add(searchBtn);
+        JPanel sources = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        sources.setOpaque(false);
+        sources.add(sourceCombo);
+        sources.add(langCombo);
+        row1.add(query);
+        row1.add(sources);
 
-        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        JPanel row2 = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
+        row2.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 22));
         row2.setOpaque(false);
 
-        customUrlField = new JTextField("http://flibusta.is/opds", 32);
-        ModernUiFactory.styleTextField(customUrlField, currentTheme);
+        customUrlField = new JTextField("http://flibusta.is/opds", 25);
 
-        JButton openOpdsBtn = ModernUiFactory.createFlatButton("Открыть OPDS-каталог", currentTheme);
         openOpdsBtn.addActionListener(e -> executeCustomOpdsBrowse());
-
-        JButton directDownloadBtn = ModernUiFactory.createFlatButton("Скачать по прямой ссылке", currentTheme);
         directDownloadBtn.addActionListener(e -> executeDirectUrlDownload());
 
-        row2.add(new JLabel("OPDS-каталог или прямая ссылка:"));
+        urlLabel.setLabelFor(customUrlField);
+        row2.add(urlLabel);
         row2.add(customUrlField);
         row2.add(openOpdsBtn);
         row2.add(directDownloadBtn);
@@ -121,13 +131,16 @@ public class OnlineCatalogPanel extends JPanel {
         topSearchPanel.add(row2);
         add(topSearchPanel, BorderLayout.NORTH);
 
-        resultsListPanel = new JPanel();
+        resultsListPanel = new SmoothScrollUtil.ResponsiveListPanel(null);
         resultsListPanel.setLayout(new BoxLayout(resultsListPanel, BoxLayout.Y_AXIS));
+        resultsListPanel.setOpaque(false);
         resultsListPanel.setBorder(BorderFactory.createEmptyBorder(14, 22, 22, 22));
 
-        resultsScroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(resultsListPanel));
+        JScrollPane resultsScroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(resultsListPanel));
         resultsScroll.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         resultsScroll.setBorder(BorderFactory.createEmptyBorder());
+        resultsScroll.setOpaque(false);
+        resultsScroll.getViewport().setOpaque(false);
         resultsScroll.getVerticalScrollBar().setUnitIncrement(42);
         add(resultsScroll, BorderLayout.CENTER);
 
@@ -136,7 +149,7 @@ public class OnlineCatalogPanel extends JPanel {
         footer.setOpaque(false);
         footer.setBorder(BorderFactory.createEmptyBorder(10, 22, 10, 22));
 
-        statusLabel = new JLabel("Введите название книги или имя автора.");
+        statusLabel = ModernUiFactory.plainTextLabel("Введите название книги или имя автора.");
         statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         searchProgressBar = progressBar();
         footer.add(statusRow(statusLabel, searchProgressBar));
@@ -190,9 +203,7 @@ public class OnlineCatalogPanel extends JPanel {
         searchProgressBar.setIndeterminate(true);
         searchProgressBar.setString("Поиск...");
         searchProgressBar.setVisible(true);
-        resultsListPanel.removeAll();
-        resultsListPanel.revalidate();
-        resultsListPanel.repaint();
+        renderBookCards(null);
 
         long generation = catalogGeneration + 1;
         startCatalogLoad(() -> catalogService.searchBooksDetailed(query, sourceCode, langCode, result ->
@@ -226,9 +237,7 @@ public class OnlineCatalogPanel extends JPanel {
             java.util.logging.Logger.getLogger(OnlineCatalogPanel.class.getName())
                     .log(java.util.logging.Level.WARNING, "Ошибка загрузки каталога", error);
             hideCatalogProgress();
-            resultsListPanel.removeAll();
-            resultsListPanel.revalidate();
-            resultsListPanel.repaint();
+            renderBookCards(null);
             statusLabel.setText("Не удалось загрузить каталог. Проверьте адрес и подключение.");
         });
     }
@@ -249,39 +258,40 @@ public class OnlineCatalogPanel extends JPanel {
 
     private void renderSearchResults(SearchResult result) {
         List<OnlineBookItem> items = result.books();
-        resultsListPanel.removeAll();
-        if (items.isEmpty()) {
-            JLabel empty = new JLabel(
-                    "<html><div style='padding:24px;'>"
-                            + "<h3>По вашему запросу ничего не найдено</h3>"
-                            + "<p>Попробуйте изменить запрос (например, ввести фамилию автора на русском или английском)<br/>"
-                            + "или выберите другой источник в выпадающем списке.</p></div></html>"
-            );
-            empty.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-            empty.setForeground(currentTheme.getTextSecondary());
-            resultsListPanel.add(empty);
-        } else {
-            for (OnlineBookItem item : items) {
-                resultsListPanel.add(createOnlineBookCard(item));
-                resultsListPanel.add(Box.createVerticalStrut(12));
-            }
-        }
+        renderBookCards(items);
         String status = items.isEmpty() ? "Книги не найдены." : "Найдено книг для скачивания: " + items.size();
         if (!result.unavailableSources().isEmpty()) {
             status += " · Не удалось загрузить: " + String.join(", ", result.unavailableSources());
         }
         statusLabel.setText(status);
+    }
+
+    private void renderBookCards(List<OnlineBookItem> items) {
+        displayedBooks = items;
+        resultsListPanel.removeAll();
+        if (items != null && items.isEmpty()) {
+            JLabel empty = new JLabel("По вашему запросу ничего не найдено");
+            empty.setFont(ModernUiFactory.uiFont(Font.BOLD, 18));
+            empty.setForeground(currentTheme.getTextPrimary());
+            empty.setBorder(BorderFactory.createEmptyBorder(24, 0, 24, 0));
+            resultsListPanel.add(empty);
+        } else if (items != null) {
+            for (OnlineBookItem item : items) {
+                resultsListPanel.add(createOnlineBookCard(item));
+                resultsListPanel.add(Box.createVerticalStrut(12));
+            }
+        }
         resultsListPanel.revalidate();
         resultsListPanel.repaint();
     }
 
     private JPanel createOnlineBookCard(OnlineBookItem item) {
-        JPanel card = new JPanel(new BorderLayout(12, 8));
+        BookCard card = new BookCard(12, currentTheme.getTextSecondary());
+        card.setLayout(new BorderLayout(12, 8));
+        card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.setBackground(currentTheme.getCardBackground());
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(14, 16, 14, 16)
-        ));
+        card.setCardBorder(currentTheme.getBorder());
+        card.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
 
         JPanel textCol = new JPanel();
         textCol.setLayout(new BoxLayout(textCol, BoxLayout.Y_AXIS));
@@ -328,6 +338,7 @@ public class OnlineCatalogPanel extends JPanel {
 
         card.add(textCol, BorderLayout.CENTER);
         card.add(downloadButtonsPanel, BorderLayout.SOUTH);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
         return card;
     }
 
@@ -374,13 +385,19 @@ public class OnlineCatalogPanel extends JPanel {
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
-        topSearchPanel.setBackground(theme.getSurface());
-        resultsListPanel.setBackground(theme.getBackground());
-        resultsScroll.getViewport().setBackground(theme.getBackground());
+        queryLabel.setForeground(theme.getTextPrimary());
+        urlLabel.setForeground(theme.getTextPrimary());
         statusLabel.setForeground(theme.getTextPrimary());
         downloadStatusLabel.setForeground(theme.getTextSecondary());
         ModernUiFactory.styleTextField(searchQueryField, theme);
         ModernUiFactory.styleTextField(customUrlField, theme);
+        ModernUiFactory.styleComboBox(sourceCombo, theme);
+        ModernUiFactory.styleComboBox(langCombo, theme);
+        ModernUiFactory.stylePrimaryButton(searchBtn, theme);
+        ModernUiFactory.styleFlatButton(openOpdsBtn, theme);
+        ModernUiFactory.styleFlatButton(directDownloadBtn, theme);
+        ModernUiFactory.styleProgressBar(searchProgressBar, theme);
+        ModernUiFactory.styleProgressBar(downloadProgressBar, theme);
+        if (displayedBooks != null) renderBookCards(displayedBooks);
     }
 }

@@ -6,6 +6,7 @@ import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.IMangaService;
 import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.ChapterUpdates;
+import com.luminaread.util.WrapLayout;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -117,7 +118,13 @@ public class MangaPanel extends JPanel {
     private AutoScrollController autoScroll;
     private boolean searchStarted;
 
-    private ThemePalette currentTheme = ThemePalette.byId("NIGHT_AMOLED");
+    private ThemePalette currentTheme = ThemePalette.byId(null);
+    private final CatalogExploreView exploreView;
+    private JPanel detailsToolbar;
+    private TitleDetailsCard infoCard;
+    private TitleChapterBrowser chapterBrowser;
+    private JPanel readerToolbar;
+    private JPanel readerFooter;
 
     MangaPanel(Consumer<Boolean> onToggleSidebar, IMangaService mangaService, boolean initialSearch) {
         this.onToggleSidebar = onToggleSidebar;
@@ -125,16 +132,19 @@ public class MangaPanel extends JPanel {
         this.pageLoader = new MangaPageLoader(workers, mangaService::loadImageCached,
                 token -> !disposed && token == currentLoadToken.get());
         setLayout(new BorderLayout());
-        setBackground(new Color(20, 22, 29));
+        setOpaque(false);
+        mainContainer.setOpaque(false);
 
         loadPreferences();
 
-        mainContainer.addCard("EXPLORE", buildExploreView());
+        exploreView = buildExploreView();
+        mainContainer.addCard("EXPLORE", exploreView);
         mainContainer.addCard("DETAILS", buildDetailsView());
         mainContainer.addCard("READER", buildReaderView());
 
         add(mainContainer, BorderLayout.CENTER);
 
+        applyTheme(currentTheme);
         yandexService.addListener(authListener);
         updateAuthButtonState(yandexService.account());
 
@@ -217,17 +227,15 @@ public class MangaPanel extends JPanel {
     private void updateAuthButtonState(YandexAuthService.Account account) {
         if (account.status() == YandexAuthService.Status.VERIFIED) {
             authBtn.setText("🟡 " + account.profile().title());
-            authBtn.setBackground(new Color(255, 214, 0));
-            authBtn.setForeground(new Color(20, 20, 20));
+            ModernUiFactory.stylePrimaryButton(authBtn, currentTheme);
         } else {
             authBtn.setText(account.status() == YandexAuthService.Status.SAVED
                     ? "🟡 Войти снова" : "🟡 Войти через Яндекс ID");
-            authBtn.setBackground(new Color(55, 60, 75));
-            authBtn.setForeground(new Color(230, 235, 245));
+            ModernUiFactory.styleFlatButton(authBtn, currentTheme);
         }
     }
 
-    private JPanel buildExploreView() {
+    private CatalogExploreView buildExploreView() {
         authBtn.addActionListener(e -> showAuthDialog());
         categoryTabs.addActionListener(e -> onCategoryChanged());
         sourceSelector.addActionListener(e -> {
@@ -239,11 +247,10 @@ public class MangaPanel extends JPanel {
         searchField.setToolTipText("Поиск манги, манхвы и маньхуа");
         searchField.addActionListener(e -> startSearchFromField());
         JButton find = new JButton("🔍 Найти мангу / манхву");
-        find.setBackground(new Color(92, 107, 192));
         find.addActionListener(e -> startSearchFromField());
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton);
-        return new CatalogExploreView("📖 LuminaRead — Манга и манхва", new Color(255, 138, 101),
+        return new CatalogExploreView("Манга и манхва",
                 authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
     }
 
@@ -277,13 +284,12 @@ public class MangaPanel extends JPanel {
 
     private JPanel buildDetailsView() {
         JPanel panel = new JPanel(new BorderLayout(16, 16));
-        panel.setBackground(new Color(20, 22, 29));
+        panel.setOpaque(false);
         panel.setBorder(new EmptyBorder(18, 22, 18, 22));
 
-        JPanel topNav = new JPanel(new BorderLayout());
-        topNav.setOpaque(false);
+        detailsToolbar = new JPanel(new BorderLayout());
+        detailsToolbar.setOpaque(false);
         JButton backBtn = new JButton("← Назад в каталог манги");
-        backBtn.setFocusPainted(false);
         backBtn.addActionListener(e -> {
             cancelDetailRequests();
             currentLoadToken.incrementAndGet();
@@ -292,7 +298,6 @@ public class MangaPanel extends JPanel {
             mainContainer.showCard("EXPLORE", this::showSidebar);
         });
 
-        favToggleBtn.setFocusPainted(false);
         favToggleBtn.addActionListener(e -> {
             if (currentManga == null) return;
             if (favoriteManga.containsKey(currentManga.id)) {
@@ -305,15 +310,14 @@ public class MangaPanel extends JPanel {
             savePreferences();
         });
 
-        topNav.add(backBtn, BorderLayout.WEST);
-        topNav.add(favToggleBtn, BorderLayout.EAST);
+        detailsToolbar.add(backBtn, BorderLayout.WEST);
+        detailsToolbar.add(favToggleBtn, BorderLayout.EAST);
 
-        TitleDetailsCard infoCard = new TitleDetailsCard(detailCover, detailTitle, detailBadges,
-                detailDesc, new Color(255, 167, 38));
+        infoCard = new TitleDetailsCard(detailCover, detailTitle, detailBadges, detailDesc, currentTheme);
 
         JLabel langLabel = new JLabel("Язык глав:");
-        langLabel.setForeground(new Color(180, 185, 200));
-        langLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        langLabel.setLabelFor(languageCombo);
+        langLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
         langLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
         infoCard.addCoverControl(Box.createVerticalStrut(10));
         infoCard.addCoverControl(langLabel);
@@ -328,7 +332,6 @@ public class MangaPanel extends JPanel {
         infoCard.addCoverControl(Box.createVerticalStrut(8));
         sortOrderBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
         sortOrderBtn.setMaximumSize(new Dimension(150, 28));
-        sortOrderBtn.setFocusPainted(false);
         sortOrderBtn.addActionListener(e -> toggleChapterSortOrder());
         infoCard.addCoverControl(sortOrderBtn);
 
@@ -336,10 +339,10 @@ public class MangaPanel extends JPanel {
         JPanel body = new JPanel(new BorderLayout(0, 12));
         body.setOpaque(false);
         body.add(infoCard, BorderLayout.NORTH);
-        body.add(new TitleChapterBrowser(chapterJList, chapterStatus, null,
-                new Color(92, 107, 192), this::openChapterAtIndex), BorderLayout.CENTER);
+        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, null, this::openChapterAtIndex);
+        body.add(chapterBrowser, BorderLayout.CENTER);
 
-        panel.add(topNav, BorderLayout.NORTH);
+        panel.add(detailsToolbar, BorderLayout.NORTH);
         panel.add(body, BorderLayout.CENTER);
         return panel;
     }
@@ -354,35 +357,14 @@ public class MangaPanel extends JPanel {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(readerBgColor);
 
-        JPanel toolbar = new JPanel(new BorderLayout(8, 0)) {
-            @Override
-            public void doLayout() {
-                super.doLayout();
-                Component west = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.WEST);
-                Component east = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.EAST);
-                Component center = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER);
-                if (west != null && east != null && west.isVisible() && east.isVisible()) {
-                    int westRight = west.getX() + west.getWidth();
-                    if (east.getX() < westRight + 6) {
-                        if (center != null) {
-                            center.setBounds(0, 0, 0, 0);
-                        }
-                        int newEastX = westRight + 6;
-                        int availW = Math.max(0, getWidth() - newEastX - 4);
-                        east.setBounds(newEastX, east.getY(), availW, east.getHeight());
-                    }
-                }
-            }
-        };
-        toolbar.setBackground(new Color(26, 28, 36));
-        toolbar.setBorder(new EmptyBorder(8, 14, 8, 14));
-
-        JPanel leftNav = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftNav.setOpaque(false);
+        readerToolbar = new JPanel(new BorderLayout(0, 7));
+        readerToolbar.setBorder(new EmptyBorder(10, 0, 8, 0));
+        JPanel controls = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 4));
+        controls.setOpaque(false);
+        controls.setBorder(new EmptyBorder(0, 8, 0, 8));
 
         JButton backBtn = new JButton("← К главам");
-        backBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        backBtn.setFocusPainted(false);
+        backBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         backBtn.addActionListener(e -> {
             stopAutoScroll();
             currentLoadToken.incrementAndGet();
@@ -390,67 +372,52 @@ public class MangaPanel extends JPanel {
             mainContainer.showCard("DETAILS", this::showSidebar);
         });
 
-        settingsPopupBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        settingsPopupBtn.setBackground(new Color(92, 107, 192));
-        settingsPopupBtn.setForeground(Color.WHITE);
-        settingsPopupBtn.setFocusPainted(false);
+        settingsPopupBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         settingsPopupBtn.setToolTipText("Настройки чтения: выравнивание по центру, ширина, яркость, автоскролл (S)");
         settingsPopupBtn.addActionListener(e -> showMiniSettingsDialog());
 
-        zenToggleBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        zenToggleBtn.setFocusPainted(false);
+        zenToggleBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         zenToggleBtn.setToolTipText("Дзен-режим: скрыть боковую панель приложения для чтения (F11)");
         zenToggleBtn.addActionListener(e -> toggleZenMode());
 
-        leftNav.add(backBtn);
-        leftNav.add(settingsPopupBtn);
-        leftNav.add(zenToggleBtn);
+        controls.add(backBtn);
+        controls.add(settingsPopupBtn);
+        controls.add(zenToggleBtn);
 
-        readerTitleLabel.setForeground(Color.WHITE);
-        readerTitleLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
-        readerTitleLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        readerTitleLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        readerTitleLabel.setHorizontalAlignment(SwingConstants.LEADING);
+        readerTitleLabel.setBorder(new EmptyBorder(0, 14, 0, 14));
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        controls.setOpaque(false);
 
-        btnModeScroll.setFont(new Font("SansSerif", Font.BOLD, 12));
-        btnModeScroll.setFocusPainted(false);
+        btnModeScroll.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         btnModeScroll.setToolTipText("Режим бесшовной вертикальной ленты (Webtoon с автоскроллом)");
         btnModeScroll.addActionListener(e -> setReadingMode(MODE_SCROLL));
 
-        btnModePaged.setFont(new Font("SansSerif", Font.BOLD, 12));
-        btnModePaged.setFocusPainted(false);
+        btnModePaged.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         btnModePaged.setToolTipText("Классический постраничный режим чтения (листание страниц)");
         btnModePaged.addActionListener(e -> setReadingMode(MODE_PAGED));
 
-        prevPageBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        prevPageBtn.setFocusPainted(false);
+        prevPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevPageBtn.setToolTipText("Предыдущая страница (Клавиша: Влево / A)");
         prevPageBtn.addActionListener(e -> navigateReader(-1));
 
-        pageCounterLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
-        pageCounterLabel.setForeground(new Color(255, 183, 77));
+        pageCounterLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
 
-        nextPageBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        nextPageBtn.setFocusPainted(false);
+        nextPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         nextPageBtn.setToolTipText("Следующая страница (Клавиша: Вправо / D / Пробел)");
         nextPageBtn.addActionListener(e -> navigateReader(1));
 
-        autoScrollBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        autoScrollBtn.setFocusPainted(false);
+        autoScrollBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         autoScrollBtn.setToolTipText("Включить/остановить плавный автоскролл вниз (Пробел)");
         autoScrollBtn.addActionListener(e -> toggleAutoScroll());
 
-        scrollProgressLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
-        scrollProgressLabel.setForeground(new Color(180, 185, 200));
+        scrollProgressLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
 
-        prevChapterBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        prevChapterBtn.setFocusPainted(false);
+        prevChapterBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevChapterBtn.setToolTipText("Предыдущая глава (Клавиша: [)");
         prevChapterBtn.addActionListener(e -> goChapter(-1));
 
-        nextChapterBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        nextChapterBtn.setFocusPainted(false);
+        nextChapterBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         nextChapterBtn.setToolTipText("Следующая глава (Клавиша: ])");
         nextChapterBtn.addActionListener(e -> goChapter(1));
 
@@ -469,9 +436,8 @@ public class MangaPanel extends JPanel {
         controls.add(prevChapterBtn);
         controls.add(nextChapterBtn);
 
-        toolbar.add(leftNav, BorderLayout.WEST);
-        toolbar.add(readerTitleLabel, BorderLayout.CENTER);
-        toolbar.add(controls, BorderLayout.EAST);
+        readerToolbar.add(readerTitleLabel, BorderLayout.NORTH);
+        readerToolbar.add(controls, BorderLayout.CENTER);
 
         readerCanvasPanel.setBackground(readerBgColor);
 
@@ -518,22 +484,19 @@ public class MangaPanel extends JPanel {
             }
         });
 
-        panel.add(toolbar, BorderLayout.NORTH);
+        panel.add(readerToolbar, BorderLayout.NORTH);
         panel.add(readerScrollPane, BorderLayout.CENTER);
 
-        JPanel bottomBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 8));
-        bottomBar.setBackground(new Color(26, 28, 36));
+        readerFooter = new JPanel(new FlowLayout(FlowLayout.CENTER, 20, 8));
         JButton prevChBottomBtn = new JButton("← Предыдущая глава");
         JButton nextChBottomBtn = new JButton("Следующая глава →");
-        prevChBottomBtn.setFont(new Font("SansSerif", Font.BOLD, 13));
-        nextChBottomBtn.setFont(new Font("SansSerif", Font.BOLD, 13));
-        prevChBottomBtn.setFocusPainted(false);
-        nextChBottomBtn.setFocusPainted(false);
+        prevChBottomBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        nextChBottomBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
         prevChBottomBtn.addActionListener(e -> goChapter(-1));
         nextChBottomBtn.addActionListener(e -> goChapter(1));
-        bottomBar.add(prevChBottomBtn);
-        bottomBar.add(nextChBottomBtn);
-        panel.add(bottomBar, BorderLayout.SOUTH);
+        readerFooter.add(prevChBottomBtn);
+        readerFooter.add(nextChBottomBtn);
+        panel.add(readerFooter, BorderLayout.SOUTH);
 
         updateModeButtonsUi();
         return panel;
@@ -550,12 +513,9 @@ public class MangaPanel extends JPanel {
     }
 
     private void updateModeButtonsUi() {
+        CatalogToolbar.styleMode(btnModeScroll, readingMode == MODE_SCROLL, currentTheme);
+        CatalogToolbar.styleMode(btnModePaged, readingMode == MODE_PAGED, currentTheme);
         if (readingMode == MODE_SCROLL) {
-            btnModeScroll.setBackground(new Color(92, 107, 192));
-            btnModeScroll.setForeground(Color.WHITE);
-            btnModePaged.setBackground(new Color(50, 54, 70));
-            btnModePaged.setForeground(new Color(200, 205, 220));
-
             autoScrollBtn.setVisible(true);
             scrollProgressLabel.setVisible(true);
 
@@ -563,11 +523,6 @@ public class MangaPanel extends JPanel {
             pageCounterLabel.setVisible(false);
             nextPageBtn.setVisible(false);
         } else {
-            btnModePaged.setBackground(new Color(92, 107, 192));
-            btnModePaged.setForeground(Color.WHITE);
-            btnModeScroll.setBackground(new Color(50, 54, 70));
-            btnModeScroll.setForeground(new Color(200, 205, 220));
-
             autoScrollBtn.setVisible(false);
             scrollProgressLabel.setVisible(false);
 
@@ -594,8 +549,7 @@ public class MangaPanel extends JPanel {
                     false, position -> {}, this::stopAutoScroll);
         }
         autoScrollBtn.setText("⏸ Стоп");
-        autoScrollBtn.setBackground(new Color(229, 57, 53));
-        autoScrollBtn.setForeground(Color.WHITE);
+        CatalogToolbar.styleMode(autoScrollBtn, true, currentTheme);
 
         autoScroll.start();
     }
@@ -603,8 +557,7 @@ public class MangaPanel extends JPanel {
     void stopAutoScroll() {
         if (autoScroll != null) autoScroll.stop();
         autoScrollBtn.setText("▶ Автоскролл");
-        autoScrollBtn.setBackground(new Color(60, 64, 80));
-        autoScrollBtn.setForeground(Color.WHITE);
+        CatalogToolbar.styleMode(autoScrollBtn, false, currentTheme);
     }
 
     private void scrollVertically(int delta) {
@@ -659,9 +612,9 @@ public class MangaPanel extends JPanel {
                 value -> { pageGap = value; renderReaderPages(); savePreferences(); },
                 value -> { autoScrollSpeed = value; savePreferences(); },
                 value -> { dimmerOpacity = (100 - value) / 100.0; renderReaderPages(); savePreferences(); },
-                value -> { readerBgColor = value; readerCanvasPanel.setBackground(value); readerScrollPane.getViewport().setBackground(value); savePreferences(); readerCanvasPanel.repaint(); },
+                value -> { applyCanvasBackground(value); savePreferences(); },
                 value -> { autoHideSidebar = value; if (onToggleSidebar != null) onToggleSidebar.accept(!value); savePreferences(); });
-        dialog.add(MangaSettingsView.create(state, actions, dialog::dispose));
+        dialog.add(MangaSettingsView.create(state, actions, dialog::dispose, currentTheme));
         dialog.pack(); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
     }
 
@@ -734,7 +687,7 @@ public class MangaPanel extends JPanel {
         String lastRead = lastReadChapterMap.getOrDefault(item.id, "");
         String badge = item.source + " • " + item.rating + (lastRead.isEmpty() ? "" : " • Читаете: " + lastRead);
         return CatalogCard.create(item.getDisplayTitle(), badge, item.description, 125,
-                new Color(255, 167, 38), "Открыть тайтл 📖", new Color(79, 93, 175), cover -> {
+                "Открыть тайтл 📖", currentTheme, cover -> {
                     if (item.coverUrl == null || item.coverUrl.isEmpty()) return;
                     workers.execute(() -> {
                         BufferedImage image = mangaService.loadImageCached(item.coverUrl);
@@ -864,8 +817,8 @@ public class MangaPanel extends JPanel {
         readerCanvasPanel.removeAll();
 
         JLabel loadingIndicator = new JLabel("⏳ Загрузка страниц главы " + ch.number + "...", SwingConstants.CENTER);
-        loadingIndicator.setForeground(new Color(180, 185, 200));
-        loadingIndicator.setFont(new Font("SansSerif", Font.PLAIN, 15));
+        loadingIndicator.setForeground(UiColors.contrastingText(readerBgColor));
+        loadingIndicator.setFont(ModernUiFactory.uiFont(Font.PLAIN, 15));
         loadingIndicator.setAlignmentX(Component.CENTER_ALIGNMENT);
         readerCanvasPanel.add(Box.createVerticalStrut(80));
         readerCanvasPanel.add(loadingIndicator);
@@ -960,26 +913,22 @@ public class MangaPanel extends JPanel {
             errCard.setAlignmentX(Component.CENTER_ALIGNMENT);
 
             JLabel msg1 = new JLabel("⚠️ Не удалось загрузить страницы для этой главы.", SwingConstants.CENTER);
-            msg1.setFont(new Font("SansSerif", Font.BOLD, 15));
-            msg1.setForeground(new Color(255, 138, 101));
+            msg1.setFont(ModernUiFactory.uiFont(Font.BOLD, 15));
+            msg1.setForeground(UiColors.contrastingText(readerBgColor));
             msg1.setAlignmentX(Component.CENTER_ALIGNMENT);
 
             JLabel msg2 = new JLabel("Сервер источника занят, глава платная или доступна только на сайте.", SwingConstants.CENTER);
-            msg2.setFont(new Font("SansSerif", Font.PLAIN, 13));
-            msg2.setForeground(new Color(180, 185, 200));
+            msg2.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            msg2.setForeground(UiColors.contrastingText(readerBgColor));
             msg2.setAlignmentX(Component.CENTER_ALIGNMENT);
 
             JButton retryBtn = new JButton("🔄 Повторить попытку загрузки главы");
-            retryBtn.setFont(new Font("SansSerif", Font.BOLD, 13));
-            retryBtn.setBackground(new Color(92, 107, 192));
-            retryBtn.setForeground(Color.WHITE);
-            retryBtn.setFocusPainted(false);
+            ModernUiFactory.stylePrimaryButton(retryBtn, currentTheme);
             retryBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
             retryBtn.addActionListener(e -> openChapterAtIndex(currentChapterIndex));
 
             JButton backToChBtn = new JButton("← Выбрать другую главу");
-            backToChBtn.setFont(new Font("SansSerif", Font.PLAIN, 13));
-            backToChBtn.setFocusPainted(false);
+            ModernUiFactory.styleFlatButton(backToChBtn, currentTheme);
             backToChBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
             backToChBtn.addActionListener(e -> {
                 mainContainer.showCard("DETAILS", this::showSidebar);
@@ -1041,9 +990,26 @@ public class MangaPanel extends JPanel {
                 () -> navigateReader(1),
                 page -> reloadSinglePage(page, url, pageNum, targetWidth, token)
         );
+        pagePanel.setCanvasBackground(readerBgColor);
         readerCanvasPanel.add(pagePanel);
 
         loadPage(pagePanel, url, pageNum, targetWidth, token);
+    }
+
+    private void applyCanvasBackground(Color background) {
+        readerBgColor = background;
+        readerCanvasPanel.setBackground(background);
+        readerScrollPane.getViewport().setBackground(background);
+        updateCanvasText(readerCanvasPanel, background);
+        readerCanvasPanel.repaint();
+    }
+
+    private static void updateCanvasText(Container parent, Color background) {
+        for (Component component : parent.getComponents()) {
+            if (component instanceof MangaPageView page) page.setCanvasBackground(background);
+            else if (component instanceof JLabel label) label.setForeground(UiColors.contrastingText(background));
+            else if (component instanceof JPanel panel) updateCanvasText(panel, background);
+        }
     }
 
     private void reloadSinglePage(MangaPageView page, String url, int pageNum, int targetWidth, int token) {
@@ -1074,10 +1040,17 @@ public class MangaPanel extends JPanel {
     public void applyTheme(ThemePalette theme) {
         if (theme == null) return;
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
-        mainContainer.setBackground(theme.getBackground());
-        gridContainer.setBackground(new Color(20, 22, 29));
-        statusLabel.setForeground(theme.getTextSecondary());
+        exploreView.applyTheme(theme);
+        infoCard.applyTheme(theme);
+        chapterBrowser.applyTheme(theme);
+        CatalogToolbar.apply(detailsToolbar, theme);
+        CatalogToolbar.apply(readerToolbar, theme);
+        CatalogToolbar.apply(readerFooter, theme);
+        ModernUiFactory.styleScrollPane(readerScrollPane, theme);
+        updateAuthButtonState(yandexService.account());
+        ModernUiFactory.stylePrimaryButton(settingsPopupBtn, theme);
+        updateModeButtonsUi();
+        CatalogToolbar.styleMode(autoScrollBtn, autoScroll != null && autoScroll.isRunning(), theme);
         revalidate();
         repaint();
     }

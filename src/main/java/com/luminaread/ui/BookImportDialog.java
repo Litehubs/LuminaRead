@@ -26,6 +26,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -36,13 +37,16 @@ final class BookImportDialog {
     private final BookImport books;
     private final Runnable refresh;
     private final Consumer<Book> open;
+    private final Supplier<ThemePalette> theme;
     private JDialog active;
 
-    BookImportDialog(Component owner, BookImport books, Runnable refresh, Consumer<Book> open) {
+    BookImportDialog(Component owner, BookImport books, Runnable refresh, Consumer<Book> open,
+                     Supplier<ThemePalette> theme) {
         this.owner = owner;
         this.books = books;
         this.refresh = refresh;
         this.open = open;
+        this.theme = theme;
     }
 
     boolean focus() {
@@ -96,14 +100,19 @@ final class BookImportDialog {
         active = dialog;
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
 
+        ThemePalette palette = theme.get();
         JPanel panel = new JPanel(new BorderLayout(10, 10));
+        panel.setBackground(palette.getSurface());
         panel.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         var status = ModernUiFactory.plainTextLabel("Подготовка импорта…");
+        status.setForeground(palette.getTextPrimary());
         status.setPreferredSize(new Dimension(360, status.getPreferredSize().height));
         JProgressBar bar = new JProgressBar();
+        ModernUiFactory.styleProgressBar(bar, palette);
+        ModernUiFactory.styleProgressBar(bar, palette);
         bar.setStringPainted(true);
         bar.setIndeterminate(true);
-        JButton stop = new JButton("Остановить импорт");
+        JButton stop = ModernUiFactory.createFlatButton("Остановить импорт", palette);
         AtomicBoolean stopRequested = new AtomicBoolean();
         Runnable requestStop = () -> {
             stopRequested.set(true);

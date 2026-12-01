@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import com.luminaread.parser.PdfPages;
 import com.luminaread.util.WeightedCache;
+import com.luminaread.util.WrapLayout;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
@@ -17,6 +18,7 @@ import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagLayout;
 import java.awt.Point;
 import java.awt.event.ActionEvent;
@@ -46,7 +48,7 @@ final class PdfViewer extends JPanel {
     private final JLabel scaleLabel = new JLabel("Масштаб");
     private final JComboBox<Zoom> scale = new JComboBox<>(Zoom.values());
     private final JButton retry = new JButton("Повторить");
-    private final JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+    private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private final PdfThumbnails thumbnails;
     private final LatestSwingRequest<BufferedImage> pageRequest = new LatestSwingRequest<>();
     private final Timer pageTimer = new Timer(60, event -> loadPage());
@@ -63,6 +65,7 @@ final class PdfViewer extends JPanel {
         this.onPageChanged = Objects.requireNonNull(onPageChanged);
         thumbnails = new PdfThumbnails(onPageChanged);
         sheet.setFocusable(true);
+        sheet.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         sheet.getAccessibleContext().setAccessibleName("Страница PDF");
         canvas.setBorder(BorderFactory.createEmptyBorder(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING));
         canvas.add(sheet);
@@ -82,9 +85,9 @@ final class PdfViewer extends JPanel {
         scale.getAccessibleContext().setAccessibleName("Масштаб PDF");
         scale.setToolTipText("Проценты относительно ширины области просмотра");
         scaleLabel.setLabelFor(scale);
-        ModernUiFactory.applyReadableComboColors(scale);
         scale.addActionListener(event -> sizePage());
         position.getAccessibleContext().setAccessibleName("Номер страницы PDF");
+        position.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
         retry.setVisible(false);
         retry.addActionListener(event -> loadPage());
         toolbar.add(position);
@@ -165,12 +168,14 @@ final class PdfViewer extends JPanel {
 
     void applyTheme(ThemePalette theme) {
         toolbar.setBackground(theme.getSurface());
-        canvas.setBackground(theme.getBackground());
-        pageScroll.getViewport().setBackground(theme.getBackground());
+        toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, theme.getBorder()));
+        canvas.setBackground(theme.getBackdrop());
+        pageScroll.getViewport().setBackground(theme.getBackdrop());
         sheet.setForeground(theme.getTextPrimary());
         position.setForeground(theme.getTextPrimary());
         scaleLabel.setForeground(theme.getTextPrimary());
         thumbnails.applyTheme(theme);
+        ModernUiFactory.styleComboBox(scale, theme);
         ModernUiFactory.styleFlatButton(retry, theme);
     }
 

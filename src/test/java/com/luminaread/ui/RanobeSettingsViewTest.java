@@ -13,7 +13,7 @@ class RanobeSettingsViewTest {
     @Test void savedExtremeValuesCanOpenSettings() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var actions = new RanobeSettingsView.Actions(v -> {}, v -> {}, v -> {}, v -> {}, v -> {}, v -> {});
-            var panel = RanobeSettingsView.create(new RanobeSettingsView.State(0, 12, "Georgia", 1600, 180), actions, () -> {});
+            var panel = RanobeSettingsView.create(new RanobeSettingsView.State(0, 12, "Georgia", 1600, 180), actions, () -> {}, ThemePalette.byId(null));
             assertEquals(12, find(panel, JSlider.class).get(0).getValue());
             assertEquals(1600, find(panel, JSlider.class).get(1).getValue());
             assertEquals(180, find(panel, JSlider.class).get(2).getValue());
@@ -25,7 +25,7 @@ class RanobeSettingsViewTest {
         SwingUtilities.invokeAndWait(() -> {
             var state = new RanobeSettingsView.State(0, 19, "Georgia", 840, 40);
             var actions = new RanobeSettingsView.Actions(mode::set, size::set, font::set, width::set, theme::set, speed::set);
-            JPanel panel = RanobeSettingsView.create(state, actions, () -> {});
+            JPanel panel = RanobeSettingsView.create(state, actions, () -> {}, ThemePalette.byId(null));
             List<JSlider> sliders = find(panel, JSlider.class);
             sliders.get(0).setValue(22); sliders.get(1).setValue(900); sliders.get(2).setValue(60);
             find(panel, JComboBox.class).get(0).setSelectedItem("Verdana");

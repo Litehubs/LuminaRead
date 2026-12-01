@@ -2,29 +2,38 @@ package com.luminaread.ui;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.SwingConstants;
 import java.awt.BorderLayout;
-import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.GridLayout;
 
-final class TitleDetailsCard extends JPanel {
+final class TitleDetailsCard extends BookCard {
     private final JPanel coverColumn = new JPanel();
+    private final JLabel cover;
+    private final JLabel title;
+    private final JLabel badges;
+    private final JTextArea description;
+    private final JScrollPane scroll;
 
-    TitleDetailsCard(JLabel cover, JLabel title, JLabel badges, JTextArea description, Color accent) {
-        super(new BorderLayout(18, 0));
-        setBackground(new Color(30, 33, 44));
+    TitleDetailsCard(JLabel cover, JLabel title, JLabel badges, JTextArea description, ThemePalette theme) {
+        super(18, theme.getTextSecondary());
+        this.cover = cover;
+        this.title = title;
+        this.badges = badges;
+        this.description = description;
         setBorder(BorderFactory.createEmptyBorder(16, 16, 16, 16));
 
         cover.setPreferredSize(new Dimension(145, 205));
         cover.setHorizontalAlignment(SwingConstants.CENTER);
-        cover.setForeground(Color.GRAY);
+        cover.setOpaque(true);
         cover.setAlignmentX(Component.LEFT_ALIGNMENT);
         coverColumn.setLayout(new BoxLayout(coverColumn, BoxLayout.Y_AXIS));
         coverColumn.setOpaque(false);
@@ -32,10 +41,8 @@ final class TitleDetailsCard extends JPanel {
 
         title.putClientProperty("html.disable", Boolean.TRUE);
         badges.putClientProperty("html.disable", Boolean.TRUE);
-        title.setFont(new Font("SansSerif", Font.BOLD, 19));
-        title.setForeground(Color.WHITE);
-        badges.setFont(new Font("SansSerif", Font.BOLD, 13));
-        badges.setForeground(accent);
+        title.setFont(ModernUiFactory.uiFont(Font.BOLD, 20));
+        badges.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         JPanel heading = new JPanel(new GridLayout(2, 1, 0, 4));
         heading.setOpaque(false);
         heading.add(title);
@@ -45,9 +52,8 @@ final class TitleDetailsCard extends JPanel {
         description.setLineWrap(true);
         description.setWrapStyleWord(true);
         description.setOpaque(false);
-        description.setForeground(new Color(205, 210, 222));
-        description.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        JScrollPane scroll = new JScrollPane(description);
+        description.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
+        scroll = new JScrollPane(description);
         scroll.setBorder(null);
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
@@ -59,6 +65,25 @@ final class TitleDetailsCard extends JPanel {
         metadata.add(scroll, BorderLayout.CENTER);
         add(coverColumn, BorderLayout.WEST);
         add(metadata, BorderLayout.CENTER);
+    }
+
+    void applyTheme(ThemePalette theme) {
+        setBackground(theme.getCardBackground());
+        setCardBorder(theme.getBorder());
+        setHoverColor(theme.getTextSecondary());
+        cover.setBackground(theme.getSurface());
+        cover.setForeground(theme.getTextSecondary());
+        title.setForeground(theme.getTextPrimary());
+        badges.setForeground(theme.getTextSecondary());
+        description.setForeground(theme.getTextPrimary());
+        ModernUiFactory.styleScrollPane(scroll, theme);
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        for (Component component : coverColumn.getComponents()) {
+            if (component instanceof JComboBox<?> combo) ModernUiFactory.styleComboBox(combo, theme);
+            else if (component instanceof JButton button) ModernUiFactory.styleFlatButton(button, theme);
+            else if (component instanceof JLabel label) label.setForeground(theme.getTextSecondary());
+        }
     }
 
     void addCoverControl(Component control) {

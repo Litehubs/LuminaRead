@@ -16,6 +16,8 @@ final class FavoriteUpdates extends JPanel {
     private final LatestSwingRequest<List<ChapterUpdates.Entry>> request = new LatestSwingRequest<>();
     private final JButton check = new JButton("Проверить обновления");
     private final JComboBox<String> languages;
+    private final JLabel languageLabel = new JLabel("Язык глав:");
+    private ThemePalette theme = ThemePalette.byId(null);
     private boolean checking;
 
     FavoriteUpdates(boolean chooseLanguage, Function<String, List<ChapterUpdates.Title>> titles) {
@@ -25,11 +27,8 @@ final class FavoriteUpdates extends JPanel {
         setVisible(false);
         if (chooseLanguage) {
             languages = new JComboBox<>(new String[]{"Русский", "Английский"});
-            ModernUiFactory.applyReadableComboColors(languages);
-            JLabel label = new JLabel("Язык глав:");
-            label.setForeground(new Color(180, 185, 200));
-            label.setLabelFor(languages);
-            add(label);
+            languageLabel.setLabelFor(languages);
+            add(languageLabel);
             add(languages);
         } else {
             languages = null;
@@ -46,6 +45,15 @@ final class FavoriteUpdates extends JPanel {
             setChecking(true);
             request.start(() -> ChapterUpdates.check(snapshot), this::showResults, this::showError);
         });
+    }
+
+    void applyTheme(ThemePalette palette) {
+        theme = palette;
+        ModernUiFactory.styleFlatButton(check, theme);
+        if (languages != null) {
+            languageLabel.setForeground(theme.getTextSecondary());
+            ModernUiFactory.styleComboBox(languages, theme);
+        }
     }
 
     void showInFavorites(boolean favorites, boolean hasTitles) {
@@ -72,11 +80,18 @@ final class FavoriteUpdates extends JPanel {
         report.setEditable(false);
         report.setLineWrap(true);
         report.setWrapStyleWord(true);
+        report.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
+        report.setForeground(theme.getTextPrimary());
+        report.setBackground(theme.getCardBackground());
+        report.setSelectionColor(theme.getAccent());
+        report.setSelectedTextColor(theme.getTextOnAccent());
         report.setCaretPosition(0);
         report.getAccessibleContext().setAccessibleName("Результаты проверки обновлений");
         String title = "Обновления в избранном";
         if (languages != null) title += " · " + languages.getSelectedItem();
-        JOptionPane.showMessageDialog(this, new JScrollPane(report), title, JOptionPane.PLAIN_MESSAGE);
+        JScrollPane scroll = new JScrollPane(report);
+        ModernUiFactory.styleScrollPane(scroll, theme);
+        JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.PLAIN_MESSAGE);
     }
 
     private void showError(Throwable error) {

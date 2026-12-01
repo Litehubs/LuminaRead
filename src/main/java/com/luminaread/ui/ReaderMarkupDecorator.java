@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import com.luminaread.model.Highlight;
 import com.luminaread.util.HtmlSanitizer;
+import java.awt.Color;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -15,8 +16,9 @@ final class ReaderMarkupDecorator {
         for (Highlight highlight : highlights) {
             if (highlight.hasTextRange() || highlight.getChapterIndex() != chapterIndex || highlight.getSelectedText().length() < 4) continue;
             String color = highlight.getColorHex();
+            String textColor = ThemePalette.toHex(UiColors.contrastingText(Color.decode(color)));
             result = decorateText(result, HtmlSanitizer.escapeHtml(highlight.getSelectedText()),
-                    "<span style='background-color:" + color + "; color:#111111;'>", "</span>");
+                    "<span style='background-color:" + color + "; color:" + textColor + ";'>", "</span>");
         }
         return result;
     }

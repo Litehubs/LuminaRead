@@ -39,10 +39,14 @@ final class ContinueReadingPanel extends JPanel {
         this.openBook = openBook;
         this.openManga = openManga;
         this.openRanobe = openRanobe;
+        setOpaque(false);
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+        content.setOpaque(false);
         content.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
         scroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(content));
         scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         add(scroll);
     }
@@ -73,8 +77,6 @@ final class ContinueReadingPanel extends JPanel {
     private void rebuild() {
         content.removeAll();
         firstAction = null;
-        content.setBackground(theme.getBackground());
-        scroll.getViewport().setBackground(theme.getBackground());
         content.add(label("Продолжить чтение", 24, true));
         content.add(Box.createVerticalStrut(16));
 
@@ -103,12 +105,11 @@ final class ContinueReadingPanel extends JPanel {
     }
 
     private JPanel card(Entry entry, Consumer<String> open) {
-        BookCard card = new BookCard(16, theme.getTextPrimary(), theme.getTextSecondary());
+        BookCard card = new BookCard(16, theme.getTextSecondary());
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.setBackground(theme.getCardBackground());
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(theme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(10, 14, 10, 14)));
+        card.setCardBorder(theme.getBorder());
+        card.setBorder(BorderFactory.createEmptyBorder(11, 15, 11, 15));
 
         JPanel description = new JPanel(new BorderLayout(0, 4));
         description.setOpaque(false);
@@ -122,7 +123,6 @@ final class ContinueReadingPanel extends JPanel {
         action.addActionListener(event -> open.accept(entry.id()));
         card.add(action, BorderLayout.EAST);
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
-        card.trackInteraction();
         if (firstAction == null) firstAction = action;
         return card;
     }

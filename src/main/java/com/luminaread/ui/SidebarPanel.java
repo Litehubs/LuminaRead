@@ -5,7 +5,6 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
-import javax.swing.UIManager;
 import javax.swing.plaf.basic.BasicButtonUI;
 import java.awt.BasicStroke;
 import java.awt.BorderLayout;
@@ -26,7 +25,7 @@ import java.util.function.Consumer;
 
 final class SidebarPanel extends JPanel {
     private static final int WIDTH = 235;
-    private static final Font NAV_FONT = navigationFont();
+    private static final Font NAV_FONT = ModernUiFactory.uiFont(Font.PLAIN, 14);
 
     private final Map<String, NavButton> buttons = new LinkedHashMap<>();
     private final JPanel rows = new JPanel(new GridLayout(0, 1, 0, 3));
@@ -79,7 +78,7 @@ final class SidebarPanel extends JPanel {
         theme = palette;
         Color background = tint(theme.getSurface(), theme.getBackground(), 65);
         selectedFill = tint(background, theme.getAccent(), 18);
-        hoverFill = tint(background, theme.getTextPrimary(), 8);
+        hoverFill = tint(background, theme.getTextPrimary(), 13);
         lowerBackground = tint(background, theme.getAccent(), 9);
         setBackground(background);
         setBorder(BorderFactory.createCompoundBorder(
@@ -107,14 +106,6 @@ final class SidebarPanel extends JPanel {
         } finally {
             g.dispose();
         }
-    }
-
-    private static Font navigationFont() {
-        Font font = UIManager.getLookAndFeelDefaults().getFont("Label.font");
-        if (font == null || font.canDisplayUpTo("Продолжить чтение") != -1) {
-            return new Font(Font.SANS_SERIF, Font.PLAIN, 14);
-        }
-        return font.deriveFont(Font.PLAIN, 14f);
     }
 
     private static Color tint(Color base, Color overlay, int percent) {
@@ -146,7 +137,9 @@ final class SidebarPanel extends JPanel {
         }
     }
 
-    private final class NavButton extends JButton {
+    private final class NavButton extends JButton implements HoverTracker.Target {
+        private final HoverEffect hover = new HoverEffect(this);
+
         NavButton(String label, SidebarIcon icon) {
             super(label, icon);
             setUI(new BasicButtonUI());
@@ -157,12 +150,15 @@ final class SidebarPanel extends JPanel {
             setOpaque(false);
             setContentAreaFilled(false);
             setFocusPainted(false);
-            setRolloverEnabled(true);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addFocusListener(new FocusAdapter() {
                 @Override public void focusGained(FocusEvent event) { repaint(); }
                 @Override public void focusLost(FocusEvent event) { repaint(); }
             });
+        }
+
+        @Override public void setHovered(boolean hovered) {
+            hover.setHovered(hovered);
         }
 
         @Override public Dimension getPreferredSize() {
@@ -190,15 +186,18 @@ final class SidebarPanel extends JPanel {
         }
 
         private void paintState(Graphics2D g) {
-            if (isSelected() || getModel().isRollover() || getModel().isPressed()) {
-                g.setColor(isSelected() ? selectedFill : hoverFill);
+            float strength = getModel().isArmed() && getModel().isPressed() ? 1f : hover.strength();
+            if (isSelected() || strength > 0) {
+                Color base = isSelected() ? selectedFill : SidebarPanel.this.getBackground();
+                Color highlight = isSelected() ? tint(selectedFill, theme.getTextPrimary(), 8) : hoverFill;
+                g.setColor(UiColors.mix(base, highlight, strength));
                 g.fillRoundRect(0, 1, getWidth(), getHeight() - 2, 13, 13);
             }
             if (isSelected()) {
                 g.setColor(theme.getAccent());
                 g.fillRoundRect(3, (getHeight() - 17) / 2, 3, 17, 3, 3);
             }
-            if (hasFocus()) {
+            if (hasFocus() && !isPaintingForPrint()) {
                 g.setColor(theme.getTextPrimary());
                 g.setStroke(new BasicStroke(1.5f));
                 g.drawRoundRect(1, 2, getWidth() - 3, getHeight() - 5, 12, 12);

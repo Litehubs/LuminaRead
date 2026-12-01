@@ -1,5 +1,7 @@
 package com.luminaread.ui;
 
+import com.luminaread.util.WrapLayout;
+
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -9,20 +11,22 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.util.List;
 import java.util.function.Function;
 
 final class NotesPages<T> extends JPanel {
     private static final int PAGE_SIZE = 20;
 
-    private final JPanel rows = new JPanel();
+    private final JPanel rows = new SmoothScrollUtil.ResponsiveListPanel(null);
     private final JScrollPane scroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(rows));
-    private final JPanel navigation = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 2));
+    private final JPanel navigation = new JPanel(new WrapLayout(FlowLayout.CENTER, 4, 2));
     private final JButton first = new JButton("Первая");
     private final JButton previous = new JButton("Назад");
     private final JButton next = new JButton("Дальше");
     private final JButton last = new JButton("Последняя");
     private final JLabel position = new JLabel();
+    private final String title;
     private final String emptyMessage;
     private final Function<T, JPanel> row;
     private List<T> items = List.of();
@@ -30,14 +34,18 @@ final class NotesPages<T> extends JPanel {
 
     NotesPages(String title, String emptyMessage, Function<T, JPanel> row) {
         super(new BorderLayout());
+        this.title = title;
         this.emptyMessage = emptyMessage;
         this.row = row;
 
-        setBorder(BorderFactory.createTitledBorder(title));
         setOpaque(false);
+        rows.setOpaque(false);
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         add(scroll, BorderLayout.CENTER);
 
         navigation.setOpaque(false);
@@ -55,9 +63,14 @@ final class NotesPages<T> extends JPanel {
     }
 
     void applyTheme(ThemePalette theme) {
-        rows.setBackground(theme.getBackground());
-        scroll.getViewport().setBackground(theme.getBackground());
+        setBorder(BorderFactory.createTitledBorder(BorderFactory.createLineBorder(theme.getBorder(), 1, true), title,
+                javax.swing.border.TitledBorder.LEADING, javax.swing.border.TitledBorder.TOP,
+                ModernUiFactory.uiFont(Font.BOLD, 14), theme.getTextPrimary()));
         position.setForeground(theme.getTextSecondary());
+        position.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        for (JButton button : List.of(first, previous, next, last)) {
+            ModernUiFactory.styleFlatButton(button, theme);
+        }
     }
 
     void refresh(List<T> items) {
