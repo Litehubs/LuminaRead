@@ -293,7 +293,7 @@ public final class DesktopSmoke {
             await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "leave the saved PDF page");
             onEdt(() -> {
                 button(reader, "< Полка").doClick();
-                button(windows[0], "Цитаты и Статистика").doClick();
+                button(windows[0], "Цитаты и статистика").doClick();
             });
             var notes = find(windows[0], StatsAndNotesPanel.class);
             await(() -> notes.isShowing() && button(notes, "Перейти") != null, "show the saved bookmark");
@@ -371,7 +371,7 @@ public final class DesktopSmoke {
             require(picker.isShowing(), "Collection filter is hidden");
             picker.setSelectedIndex(1);
             require(collection.id().equals(picker.selectedId()), "Collection cannot be selected");
-            button(window, "Цитаты и Статистика").doClick();
+            button(window, "Цитаты и статистика").doClick();
         });
         var notes = find(window, StatsAndNotesPanel.class);
         onEdt(() -> {
@@ -474,7 +474,7 @@ public final class DesktopSmoke {
     private static void verifyBackupDialog(MainWindow window, Path profile) throws Exception {
         onEdt(() -> {
             button(find(window, ReaderPanel.class), "< Полка").doClick();
-            button(window, "Настройки и Загрузки").doClick();
+            button(window, "Настройки и загрузки").doClick();
         });
         var section = find(window, BackupSection.class);
         Path archive = profile.resolve("desktop-check.zip");

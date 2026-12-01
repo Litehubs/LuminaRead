@@ -11,12 +11,7 @@ import com.luminaread.service.RanobeService;
 import com.luminaread.service.TtsService;
 
 import javax.imageio.ImageIO;
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JButton;
 import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
@@ -26,7 +21,6 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Image;
 import java.awt.Taskbar;
 import java.awt.Toolkit;
@@ -57,7 +51,7 @@ public class MainWindow extends JFrame {
             VIEW_MANGA, VIEW_STATS, VIEW_SETTINGS);
 
     private final LibraryStorageService storageService;
-    private final JPanel sidebarPanel;
+    private final SidebarPanel sidebarPanel = new SidebarPanel(this::switchView);
     private final MotionSurface workspace = new MotionSurface();
     private final CardLayout viewCards = new CardLayout();
     private final JPanel contentCardsPanel = new JPanel(viewCards);
@@ -97,10 +91,14 @@ public class MainWindow extends JFrame {
 
         setLayout(new BorderLayout(0, 0));
 
-        sidebarPanel = new JPanel();
-        sidebarPanel.setLayout(new BoxLayout(sidebarPanel, BoxLayout.Y_AXIS));
-        sidebarPanel.setPreferredSize(new Dimension(235, 800));
-        sidebarPanel.setBorder(BorderFactory.createEmptyBorder(20, 16, 20, 16));
+        sidebarPanel.addSection(VIEW_CONTINUE, "Продолжить чтение", SidebarIcon.CONTINUE);
+        sidebarPanel.addSection(VIEW_LIBRARY, "Моя библиотека", SidebarIcon.LIBRARY);
+        sidebarPanel.addSection(VIEW_CATALOG, "Скачать книги", SidebarIcon.DOWNLOAD);
+        sidebarPanel.addSection(VIEW_RANOBE, "Ранобэ и новеллы", SidebarIcon.RANOBE);
+        sidebarPanel.addSection(VIEW_MANGA, "Манга и манхва", SidebarIcon.MANGA);
+        sidebarPanel.addSection(VIEW_STATS, "Цитаты и статистика", SidebarIcon.NOTES);
+        sidebarPanel.addSection(VIEW_SETTINGS, "Настройки и загрузки", SidebarIcon.SETTINGS);
+        sidebarPanel.select(currentView);
 
         libraryPanel = new LibraryPanel(
                 storageService,
@@ -238,6 +236,7 @@ public class MainWindow extends JFrame {
         boolean enabled = !storageService.getSettings().isReduceMotion()
                 && !Boolean.getBoolean("luminaread.reduceMotion");
         workspace.setAnimationsEnabled(enabled);
+        sidebarPanel.setAnimationsEnabled(enabled);
         readerPanel.setAnimationsEnabled(enabled);
         libraryPanel.setAnimationsEnabled(enabled);
         mangaPanel.setAnimationsEnabled(enabled);
@@ -251,56 +250,6 @@ public class MainWindow extends JFrame {
         ranobePanel.disposeResources();
         onlineCatalogPanel.disposeResources();
         settingsPanel.disposeResources();
-    }
-
-    private void rebuildSidebar() {
-        sidebarPanel.removeAll();
-
-        JLabel brandTitle = new JLabel("LuminaRead");
-        brandTitle.setFont(ModernUiFactory.serifFont(Font.BOLD, 24));
-        brandTitle.setForeground(currentTheme.getAccent());
-        brandTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        sidebarPanel.add(brandTitle);
-        sidebarPanel.add(Box.createVerticalStrut(24));
-
-        addNavButton("Продолжить чтение", VIEW_CONTINUE);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Моя библиотека", VIEW_LIBRARY);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Скачать книги", VIEW_CATALOG);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Ранобэ и Новеллы", VIEW_RANOBE);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Манга и Манхва", VIEW_MANGA);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Цитаты и Статистика", VIEW_STATS);
-        sidebarPanel.add(Box.createVerticalStrut(8));
-        addNavButton("Настройки и Загрузки", VIEW_SETTINGS);
-
-        sidebarPanel.add(Box.createVerticalGlue());
-
-        JLabel tipLbl = new JLabel("<html><div style='width:185px;'>"
-                + "<b>Совет:</b> перетащите любой файл <i>.fb2, .epub, .pdf, .txt, .md, .cbz</i> прямо в окно приложения для быстрого открытия."
-                + "</div></html>");
-        tipLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 11));
-        tipLbl.setForeground(currentTheme.getTextSecondary());
-        tipLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
-        sidebarPanel.add(tipLbl);
-
-        sidebarPanel.revalidate();
-        sidebarPanel.repaint();
-    }
-
-    private void addNavButton(String title, String viewKey) {
-        boolean active = viewKey.equals(currentView);
-        JButton btn = active
-                ? ModernUiFactory.createPrimaryButton(title, currentTheme)
-                : ModernUiFactory.createFlatButton(title, currentTheme);
-        btn.setAlignmentX(Component.LEFT_ALIGNMENT);
-        btn.setMaximumSize(new Dimension(202, 38));
-        btn.addActionListener(e -> switchView(viewKey));
-        sidebarPanel.add(btn);
     }
 
     public void switchView(String viewKey) {
@@ -353,7 +302,7 @@ public class MainWindow extends JFrame {
         }
         sidebarPanel.setVisible(!VIEW_READER.equals(viewKey));
         viewCards.show(contentCardsPanel, viewKey);
-        rebuildSidebar();
+        sidebarPanel.select(viewKey);
         pendingFocusView = viewKey;
         javax.swing.SwingUtilities.invokeLater(this::focusCurrentView);
     }
@@ -405,7 +354,7 @@ public class MainWindow extends JFrame {
         catalogItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, shortcutMask));
         catalogItem.addActionListener(e -> switchView(VIEW_CATALOG));
 
-        JMenuItem settingsItem = new JMenuItem("Настройки и Загрузки...");
+        JMenuItem settingsItem = new JMenuItem("Настройки и загрузки...");
         settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, shortcutMask));
         settingsItem.addActionListener(e -> switchView(VIEW_SETTINGS));
 
@@ -416,12 +365,12 @@ public class MainWindow extends JFrame {
         fileMenu.add(openItem);
         fileMenu.add(catalogItem);
 
-        JMenuItem ranobeItem = new JMenuItem("Ранобэ и Новеллы...");
+        JMenuItem ranobeItem = new JMenuItem("Ранобэ и новеллы...");
         ranobeItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, shortcutMask));
         ranobeItem.addActionListener(e -> switchView(VIEW_RANOBE));
         fileMenu.add(ranobeItem);
 
-        JMenuItem mangaItem = new JMenuItem("Манга и Манхва...");
+        JMenuItem mangaItem = new JMenuItem("Манга и манхва...");
         mangaItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_M, shortcutMask));
         mangaItem.addActionListener(e -> switchView(VIEW_MANGA));
         fileMenu.add(mangaItem);
@@ -544,11 +493,7 @@ public class MainWindow extends JFrame {
     private void applyPalette(ThemePalette theme) {
         this.currentTheme = theme;
         workspace.setBackground(theme.getBackground());
-        sidebarPanel.setBackground(theme.getSurface());
-        sidebarPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 0, 1, theme.getBorder()),
-                BorderFactory.createEmptyBorder(20, 16, 20, 16)
-        ));
+        sidebarPanel.applyTheme(theme);
         libraryPanel.applyTheme(theme);
         continuePanel.applyTheme(theme);
         readerPanel.applyTheme(theme);
@@ -557,7 +502,6 @@ public class MainWindow extends JFrame {
         settingsPanel.applyTheme(theme);
         ranobePanel.applyTheme(theme);
         mangaPanel.applyTheme(theme);
-        rebuildSidebar();
     }
 
 }

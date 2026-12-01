@@ -122,7 +122,7 @@ public class SettingsPanel extends JPanel {
         themeButtonsGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
         themeButtonsGrid.setMaximumSize(new Dimension(920, 96));
         themeSection.add(themeButtonsGrid);
-        JCheckBox reduceMotion = new JCheckBox("Отключить анимации переходов", s.isReduceMotion());
+        JCheckBox reduceMotion = new JCheckBox("Отключить анимации", s.isReduceMotion());
         reduceMotion.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         reduceMotion.setForeground(currentTheme.getTextPrimary());
         reduceMotion.setOpaque(false);
