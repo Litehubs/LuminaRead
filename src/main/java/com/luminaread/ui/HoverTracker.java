@@ -7,6 +7,8 @@ import javax.swing.Timer;
 import javax.swing.event.ChangeListener;
 import java.awt.AWTEvent;
 import java.awt.Component;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
 import java.awt.MouseInfo;
 import java.awt.Point;
 import java.awt.Toolkit;
@@ -23,6 +25,7 @@ final class HoverTracker implements AWTEventListener {
     }
 
     private final Window window;
+    private final KeyEventDispatcher keyboard;
     private final ChangeListener scrolled = event -> refreshSoon();
     private final Timer pointerCheck = new Timer(85, event -> refreshPointer());
     private final HierarchyListener hidden = event -> {
@@ -39,6 +42,10 @@ final class HoverTracker implements AWTEventListener {
 
     HoverTracker(Window window) {
         this.window = window;
+        keyboard = event -> {
+            FocusCue.keyPressed(window, event);
+            return false;
+        };
     }
 
     void attach() {
@@ -46,24 +53,28 @@ final class HoverTracker implements AWTEventListener {
         attached = true;
         Toolkit.getDefaultToolkit().addAWTEventListener(this,
                 AWTEvent.MOUSE_EVENT_MASK | AWTEvent.MOUSE_MOTION_EVENT_MASK | AWTEvent.MOUSE_WHEEL_EVENT_MASK);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyboard);
     }
 
     void detach() {
         if (!attached) return;
         attached = false;
         Toolkit.getDefaultToolkit().removeAWTEventListener(this);
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().removeKeyEventDispatcher(keyboard);
         clear();
     }
 
     @Override public void eventDispatched(AWTEvent event) {
         if (!(event instanceof MouseEvent mouse)) return;
         Component source = mouse.getComponent();
+        if (mouse.getID() == MouseEvent.MOUSE_PRESSED) FocusCue.pointerPressed(window, source);
         if (source != window && (source == null || SwingUtilities.getWindowAncestor(source) != window)) {
             clear();
             return;
         }
         switch (mouse.getID()) {
-            case MouseEvent.MOUSE_MOVED, MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_DRAGGED ->
+            case MouseEvent.MOUSE_MOVED, MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_DRAGGED,
+                    MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED ->
                     update(mouse.getLocationOnScreen());
             case MouseEvent.MOUSE_EXITED, MouseEvent.MOUSE_WHEEL -> refreshSoon();
             default -> { }
