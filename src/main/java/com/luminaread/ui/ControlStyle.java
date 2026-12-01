@@ -143,7 +143,7 @@ final class ControlStyle {
                         ? shaded : UiColors.mix(fill, UiColors.contrastingText(text), amount);
             }
             Color edge = button.getBackground().equals(theme.getSurface()) ? theme.getControlBorder() : fill;
-            roundFace(graphics, button, fill, edge, button.hasFocus() && !button.isPaintingForPrint());
+            roundFace(graphics, button, fill, edge, FocusCue.visible(button));
             super.paint(graphics, component);
         }
 
@@ -197,7 +197,7 @@ final class ControlStyle {
 
         @Override public void paint(Graphics graphics, JComponent component) {
             ThemePalette theme = theme(component);
-            roundFace(graphics, component, comboBox.getBackground(), theme.getControlBorder(), comboBox.hasFocus());
+            roundFace(graphics, component, comboBox.getBackground(), theme.getControlBorder(), FocusCue.visible(comboBox));
             super.paint(graphics, component);
         }
 
@@ -275,7 +275,7 @@ final class ControlStyle {
                 int y = thumb.y + thumb.height / 2 - 6;
                 g.setColor(theme.getAccentText());
                 g.fillOval(x, y, 13, 13);
-                if (slider.hasFocus()) {
+                if (FocusCue.visible(slider)) {
                     g.setColor(theme.getTextPrimary());
                     g.drawOval(x - 2, y - 2, 17, 17);
                 }

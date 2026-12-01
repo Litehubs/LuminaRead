@@ -197,7 +197,7 @@ final class SidebarPanel extends JPanel {
                 g.setColor(theme.getAccent());
                 g.fillRoundRect(3, (getHeight() - 17) / 2, 3, 17, 3, 3);
             }
-            if (hasFocus() && !isPaintingForPrint()) {
+            if (FocusCue.visible(this)) {
                 g.setColor(theme.getTextPrimary());
                 g.setStroke(new BasicStroke(1.5f));
                 g.drawRoundRect(1, 2, getWidth() - 3, getHeight() - 5, 12, 12);
