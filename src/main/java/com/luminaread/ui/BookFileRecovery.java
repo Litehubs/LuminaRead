@@ -20,7 +20,7 @@ final class BookFileRecovery {
 
     void choose(Component owner, Book book, Runnable saving, Runnable recovered, Consumer<Throwable> failed) {
         long selection = ++request;
-        var chooser = new JFileChooser();
+        var chooser = FileDialogs.create();
         chooser.setDialogTitle("Укажите файл той же книги");
         if (chooser.showDialog(owner, "Восстановить путь") != JFileChooser.APPROVE_OPTION || selection != request) {
             return;
