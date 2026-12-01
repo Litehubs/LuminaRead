@@ -7,15 +7,15 @@ final class MangaSettingsView {
     record State(int readingMode, int alignmentMode, int zoomWidth, int pageGap, int autoScrollSpeed, double dimmerOpacity, boolean autoHideSidebar) {}
     record Actions(IntConsumer mode, IntConsumer alignment, BiConsumer<Integer, Boolean> width, IntConsumer gap, IntConsumer speed, IntConsumer brightness, Consumer<Color> background, Consumer<Boolean> hideSidebar) {}
     private MangaSettingsView() {}
-    static JPanel create(State state, Actions actions, Runnable close) {
+    static JPanel create(State state, Actions actions, Runnable close, ThemePalette theme) {
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(new Color(28, 30, 40));
+        content.setBackground(theme.getSurface());
         content.setBorder(new EmptyBorder(18, 22, 18, 22));
 
         JLabel modeLbl = new JLabel("Режим чтения манги:");
-        modeLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        modeLbl.setForeground(Color.WHITE);
+        modeLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        modeLbl.setForeground(theme.getTextPrimary());
         modeLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel modeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
@@ -26,8 +26,8 @@ final class MangaSettingsView {
         JRadioButton rbPaged = new JRadioButton("📖 Постранично (манга ←/→)", state.readingMode() == MangaPanel.MODE_PAGED);
         for (JRadioButton rb : new JRadioButton[]{rbScroll, rbPaged}) {
             rb.setOpaque(false);
-            rb.setForeground(new Color(220, 225, 235));
-            rb.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            rb.setForeground(theme.getTextPrimary());
+            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         }
         ButtonGroup bgMode = new ButtonGroup();
         bgMode.add(rbScroll); bgMode.add(rbPaged);
@@ -37,8 +37,8 @@ final class MangaSettingsView {
         modeBar.add(rbPaged);
 
         JLabel alignLbl = new JLabel("Положение страницы на экране:");
-        alignLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        alignLbl.setForeground(Color.WHITE);
+        alignLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        alignLbl.setForeground(theme.getTextPrimary());
         alignLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel alignBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
@@ -50,8 +50,8 @@ final class MangaSettingsView {
         JRadioButton rbFit = new JRadioButton("По ширине окна", state.alignmentMode() == MangaPanel.ALIGN_FIT_WIDTH);
         for (JRadioButton rb : new JRadioButton[]{rbLeft, rbCenter, rbFit}) {
             rb.setOpaque(false);
-            rb.setForeground(new Color(220, 225, 235));
-            rb.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            rb.setForeground(theme.getTextPrimary());
+            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         }
         ButtonGroup bgAlign = new ButtonGroup();
         bgAlign.add(rbLeft); bgAlign.add(rbCenter); bgAlign.add(rbFit);
@@ -64,12 +64,12 @@ final class MangaSettingsView {
         alignBar.add(rbFit);
 
         JLabel widthLbl = new JLabel("Ширина страницы: " + state.zoomWidth() + " px");
-        widthLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        widthLbl.setForeground(Color.WHITE);
+        widthLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        widthLbl.setForeground(theme.getTextPrimary());
         widthLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider widthSlider = new JSlider(500, 1800, state.zoomWidth());
-        widthSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(widthSlider, theme);
         widthSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         widthSlider.setMaximumSize(new Dimension(460, 30));
         widthSlider.addChangeListener(e -> {
@@ -85,8 +85,7 @@ final class MangaSettingsView {
         int[] presets = {700, 860, 1050, 1300};
         for (int p : presets) {
             JButton pBtn = new JButton(p + " px");
-            pBtn.setFont(new Font("SansSerif", Font.PLAIN, 12));
-            pBtn.setFocusPainted(false);
+            ModernUiFactory.styleFlatButton(pBtn, theme);
             pBtn.addActionListener(ev -> {
                 widthSlider.setValue(p); rbCenter.setSelected(true); actions.width().accept(p, true);
             });
@@ -94,8 +93,8 @@ final class MangaSettingsView {
         }
 
         JLabel gapLbl = new JLabel("Отступ между сканами в ленте:");
-        gapLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        gapLbl.setForeground(Color.WHITE);
+        gapLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        gapLbl.setForeground(theme.getTextPrimary());
         gapLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel gapBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
@@ -106,8 +105,8 @@ final class MangaSettingsView {
         JRadioButton gap16 = new JRadioButton("16 px", state.pageGap() == 16);
         for (JRadioButton rb : new JRadioButton[]{gap0, gap8, gap16}) {
             rb.setOpaque(false);
-            rb.setForeground(new Color(220, 225, 235));
-            rb.setFont(new Font("SansSerif", Font.PLAIN, 13));
+            rb.setForeground(theme.getTextPrimary());
+            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         }
         ButtonGroup bgGap = new ButtonGroup();
         bgGap.add(gap0); bgGap.add(gap8); bgGap.add(gap16);
@@ -117,12 +116,12 @@ final class MangaSettingsView {
         gapBar.add(gap0); gapBar.add(gap8); gapBar.add(gap16);
 
         JLabel speedLbl = new JLabel("Скорость автопрокрутки: " + state.autoScrollSpeed() + " px/с");
-        speedLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        speedLbl.setForeground(Color.WHITE);
+        speedLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        speedLbl.setForeground(theme.getTextPrimary());
         speedLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider speedSlider = new JSlider(10, 180, state.autoScrollSpeed());
-        speedSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(speedSlider, theme);
         speedSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         speedSlider.setMaximumSize(new Dimension(460, 30));
         speedSlider.addChangeListener(e -> {
@@ -131,12 +130,12 @@ final class MangaSettingsView {
 
         int brightPct = (int) Math.round((1.0 - state.dimmerOpacity()) * 100);
         JLabel brightLbl = new JLabel("Яркость страницы: " + brightPct + "%");
-        brightLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        brightLbl.setForeground(Color.WHITE);
+        brightLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        brightLbl.setForeground(theme.getTextPrimary());
         brightLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider brightSlider = new JSlider(30, 100, brightPct);
-        brightSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(brightSlider, theme);
         brightSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         brightSlider.setMaximumSize(new Dimension(460, 30));
         brightSlider.addChangeListener(e -> {
@@ -144,31 +143,28 @@ final class MangaSettingsView {
         });
 
         JLabel bgLbl = new JLabel("Цвет фона читалки:");
-        bgLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        bgLbl.setForeground(Color.WHITE);
+        bgLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        bgLbl.setForeground(theme.getTextPrimary());
         bgLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel colorBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         colorBar.setOpaque(false);
         colorBar.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        addBgColorOption(colorBar, actions.background(), "⬛ AMOLED", new Color(14, 15, 20));
-        addBgColorOption(colorBar, actions.background(), "■ Тёмный", new Color(28, 30, 40));
-        addBgColorOption(colorBar, actions.background(), "■ Сепия", new Color(42, 34, 28));
-        addBgColorOption(colorBar, actions.background(), "◻ Бумага", new Color(244, 238, 220));
+        addBgColorOption(colorBar, actions.background(), theme, "⬛ AMOLED", new Color(14, 15, 20));
+        addBgColorOption(colorBar, actions.background(), theme, "■ Тёмный", new Color(28, 30, 40));
+        addBgColorOption(colorBar, actions.background(), theme, "■ Сепия", new Color(42, 34, 28));
+        addBgColorOption(colorBar, actions.background(), theme, "◻ Бумага", new Color(244, 238, 220));
 
         JCheckBox zenCheck = new JCheckBox("Скрывать боковую панель приложения при чтении (Дзен-режим)", state.autoHideSidebar());
-        zenCheck.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        zenCheck.setForeground(new Color(220, 225, 235));
+        zenCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        zenCheck.setForeground(theme.getTextPrimary());
         zenCheck.setOpaque(false);
         zenCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
         zenCheck.addActionListener(e -> actions.hideSidebar().accept(zenCheck.isSelected()));
 
         JButton closeBtn = new JButton("✓ Готово");
-        closeBtn.setFont(new Font("SansSerif", Font.BOLD, 13));
-        closeBtn.setBackground(new Color(67, 160, 71));
-        closeBtn.setForeground(Color.WHITE);
-        closeBtn.setFocusPainted(false);
+        ModernUiFactory.stylePrimaryButton(closeBtn, theme);
         closeBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         closeBtn.addActionListener(e -> close.run());
 
@@ -200,8 +196,9 @@ final class MangaSettingsView {
 
         return content;
     }
-    private static void addBgColorOption(JPanel panel, Consumer<Color> choose, String label, Color color) {
-        JButton button = new JButton(label); button.setFont(new Font("SansSerif", Font.PLAIN, 12)); button.setFocusPainted(false);
-        button.addActionListener(e -> choose.accept(color)); panel.add(button);
+    private static void addBgColorOption(JPanel panel, Consumer<Color> choose, ThemePalette theme, String label, Color color) {
+        JButton button = ModernUiFactory.createFlatButton(label, theme);
+        button.addActionListener(e -> choose.accept(color));
+        panel.add(button);
     }
 }

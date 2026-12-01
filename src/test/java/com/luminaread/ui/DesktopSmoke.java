@@ -74,6 +74,7 @@ public final class DesktopSmoke {
                 windows[0] = new MainWindow(storage, new OnlineCatalogService(), new TtsService(), text -> "");
                 windows[0].setSize(1040, 720);
                 windows[0].setVisible(true);
+                verifyShelfThemes(windows[0]);
                 find(windows[0], LibraryPanel.class).importFiles(new File[]{first.toFile(), second.toFile()});
             });
             await(() -> storage.getAllBooks().size() == 2 && dialog("Импорт книг") == null, "bulk import");
@@ -344,6 +345,30 @@ public final class DesktopSmoke {
         Object key = reader.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(KeyStroke.getKeyStroke(keyCode, 0));
         require(key != null && reader.getActionMap().get(key) != null, "Missing keyboard navigation");
         reader.getActionMap().get(key).actionPerformed(new ActionEvent(reader, 0, "desktop smoke"));
+    }
+
+    private static void verifyShelfThemes(MainWindow window) {
+        var shelf = find(window, LibraryPanel.class);
+        var label = find(shelf, JLabel.class, "Поиск:");
+        require(label != null && label.getLabelFor() instanceof JTextField, "Shelf search label is missing");
+        var field = (JTextField) label.getLabelFor();
+        ThemePalette original = ThemePalette.byId("DAY_PAPER");
+        for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+            window.applyGlobalTheme(theme);
+            window.validate();
+            require(label.getForeground().equals(theme.getTextPrimary()), "Unstyled shelf label in " + theme);
+            require(UiColors.contrast(label.getForeground(), theme.getBackdrop()) >= 4.5,
+                    "Shelf label is hard to read in " + theme);
+            require(UiColors.contrast(field.getForeground(), field.getBackground()) >= 4.5,
+                    "Shelf search is hard to read in " + theme);
+            for (String name : List.of("Сортировка книг", "Фильтр по коллекции")) {
+                var combo = find(shelf, JComboBox.class, name);
+                require(combo != null && combo.getWidth() > 0, "Missing " + name);
+                require(UiColors.contrast(combo.getForeground(), combo.getBackground()) >= 4.5,
+                        name + " is hard to read in " + theme);
+            }
+        }
+        window.applyGlobalTheme(original);
     }
 
     private static void selectItem(JComboBox<?> combo, String name) {

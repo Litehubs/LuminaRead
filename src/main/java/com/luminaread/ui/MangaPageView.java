@@ -35,8 +35,7 @@ final class MangaPageView extends JPanel {
         setAlignmentX(Component.CENTER_ALIGNMENT);
 
         statusLabel = new JLabel("Загрузка стр. " + pageNumber + "...", SwingConstants.CENTER);
-        statusLabel.setForeground(new Color(150, 155, 175));
-        statusLabel.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         setPreferredSize(new Dimension(targetWidth, 520));
         setMaximumSize(new Dimension(Integer.MAX_VALUE, 520));
         add(statusLabel, BorderLayout.CENTER);
@@ -62,6 +61,10 @@ final class MangaPageView extends JPanel {
         statusLabel.addMouseListener(clickHandler);
     }
 
+    void setCanvasBackground(Color background) {
+        statusLabel.setForeground(UiColors.contrastingText(background));
+    }
+
     public void setImage(BufferedImage img, int width, int align, double dimmer, int gap) {
         this.image = img;
         this.targetWidth = width;
@@ -84,7 +87,6 @@ final class MangaPageView extends JPanel {
     public void setError(String msg) {
         this.image = null;
         statusLabel.setText("⚠️ " + msg + " (кликните для повтора)");
-        statusLabel.setForeground(new Color(255, 138, 101));
         statusLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         statusLabel.setVisible(true);
         revalidate();

@@ -7,20 +7,24 @@ import java.awt.event.MouseEvent;
 import java.util.function.IntConsumer;
 
 final class TitleChapterBrowser extends JPanel {
-    TitleChapterBrowser(JList<?> chapters, JLabel status, JComponent filter, Color selectionColor,
-                        IntConsumer openChapter) {
+    private final JList<?> chapters;
+    private final JLabel status;
+    private final JComponent filter;
+    private final JButton read = new JButton("▶ Читать выбранную главу");
+    private final JScrollPane scroll;
+
+    TitleChapterBrowser(JList<?> chapters, JLabel status, JComponent filter, IntConsumer openChapter) {
         super(new BorderLayout(0, 8));
+        this.chapters = chapters;
+        this.status = status;
+        this.filter = filter;
         setOpaque(false);
 
         DefaultListCellRenderer renderer = new DefaultListCellRenderer();
         renderer.putClientProperty("html.disable", Boolean.TRUE);
         chapters.setCellRenderer(renderer);
-        chapters.setBackground(new Color(28, 30, 40));
-        chapters.setForeground(Color.WHITE);
-        chapters.setFont(new Font("SansSerif", Font.PLAIN, 14));
+        chapters.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         chapters.setFixedCellHeight(38);
-        chapters.setSelectionBackground(selectionColor);
-        chapters.setSelectionForeground(Color.WHITE);
         chapters.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
@@ -34,7 +38,6 @@ final class TitleChapterBrowser extends JPanel {
             }
         });
 
-        status.setForeground(new Color(225, 170, 130));
         JPanel header = new JPanel(new BorderLayout(0, 6));
         header.setOpaque(false);
         if (filter != null) {
@@ -42,21 +45,32 @@ final class TitleChapterBrowser extends JPanel {
         }
         header.add(status, BorderLayout.CENTER);
 
-        JButton read = new JButton("▶ Читать выбранную главу");
-        read.setFont(new Font("SansSerif", Font.BOLD, 14));
-        read.setBackground(new Color(67, 160, 71));
-        read.setForeground(Color.WHITE);
-        read.setFocusPainted(false);
         read.addActionListener(event -> {
             if (chapters.getModel().getSize() > 0) {
                 openChapter.accept(Math.max(0, chapters.getSelectedIndex()));
             }
         });
 
-        JScrollPane scroll = new JScrollPane(chapters);
+        scroll = new JScrollPane(chapters);
         SmoothScrollUtil.enhance(scroll);
         add(header, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
         add(read, BorderLayout.SOUTH);
+    }
+
+    void applyTheme(ThemePalette theme) {
+        chapters.setBackground(theme.getCardBackground());
+        chapters.setForeground(theme.getTextPrimary());
+        chapters.setSelectionBackground(theme.getAccent());
+        chapters.setSelectionForeground(theme.getTextOnAccent());
+        status.setForeground(theme.getTextSecondary());
+        if (filter != null) {
+            for (Component component : filter.getComponents()) {
+                if (component instanceof JTextField field) ModernUiFactory.styleTextField(field, theme);
+                else if (component instanceof JLabel label) label.setForeground(theme.getTextSecondary());
+            }
+        }
+        ModernUiFactory.stylePrimaryButton(read, theme);
+        ModernUiFactory.styleScrollPane(scroll, theme);
     }
 }

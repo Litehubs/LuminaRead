@@ -14,6 +14,10 @@ public class ThemePalette {
     private final Color textPrimary;
     private final Color textSecondary;
     private final Color accent;
+    private final Color accentText;
+    private final Color textOnAccent;
+    private final Color controlBorder;
+    private final Color backdrop;
     private final boolean dark;
 
     public static final Map<String, ThemePalette> PRESETS = new LinkedHashMap<>();
@@ -79,6 +83,10 @@ public class ThemePalette {
         this.textSecondary = textSecondary;
         this.accent = accent;
         this.dark = dark;
+        backdrop = UiColors.mix(background, accent, dark ? 0.09 : 0.06);
+        accentText = UiColors.withContrast(accent, textPrimary, 4.5, background, surface, cardBackground, backdrop);
+        textOnAccent = UiColors.contrastingText(accent);
+        controlBorder = UiColors.withContrast(border, textSecondary, 3, background, surface, cardBackground, backdrop);
     }
 
     public String getId() { return id; }
@@ -90,6 +98,10 @@ public class ThemePalette {
     public Color getTextPrimary() { return textPrimary; }
     public Color getTextSecondary() { return textSecondary; }
     public Color getAccent() { return accent; }
+    public Color getAccentText() { return accentText; }
+    public Color getTextOnAccent() { return textOnAccent; }
+    public Color getControlBorder() { return controlBorder; }
+    Color getBackdrop() { return backdrop; }
     public boolean isDark() { return dark; }
 
     public static String toHex(Color c) {

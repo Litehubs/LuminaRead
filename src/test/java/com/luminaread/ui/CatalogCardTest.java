@@ -7,12 +7,46 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogCardTest {
+    @Test void catalogThemeChangesKeepCoversAndReadableControls() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var source = new JComboBox<>(new String[]{"Все источники", "MangaDex"});
+            var category = new JComboBox<>(new String[]{"Популярное", "История"});
+            var filters = CatalogExploreView.filters(category, source, new JButton("Очистить историю"));
+            var results = new JPanel();
+            AtomicBoolean opened = new AtomicBoolean();
+            var icon = new ImageIcon(new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB));
+            JPanel card = CatalogCard.create("Название", "Источник", "Описание", 20, "Открыть",
+                    ThemePalette.byId(null), cover -> cover.setCover(icon), () -> opened.set(true), null, null);
+            results.add(card);
+            var query = new JTextField();
+            var search = new JButton("Поиск");
+            var status = new JLabel("Готово");
+            var view = new CatalogExploreView("Манга", new JButton("Войти"), filters, query, search,
+                    new FavoriteUpdates(false, language -> java.util.List.of()), results, status);
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                view.applyTheme(theme);
+                assertSame(card, results.getComponent(0));
+                assertSame(icon, find(card, CoverLabel.class).getIcon());
+                assertEquals(theme.getCardBackground(), card.getBackground());
+                assertReadable(query.getForeground(), query.getBackground());
+                assertReadable(search.getForeground(), search.getBackground());
+                assertReadable(status.getForeground(), theme.getBackground());
+                assertReadable(findLabel(card, "Источник").getForeground(), card.getBackground());
+                Component selected = source.getRenderer().getListCellRendererComponent(
+                        new JList<>(), "MangaDex", 1, true, true);
+                assertReadable(selected.getForeground(), selected.getBackground());
+            }
+            find(card, JButton.class).doClick();
+            assertTrue(opened.get());
+        });
+    }
+
     @Test void opensSelectedItemAndPassesCoverToLoader() throws Exception {
         AtomicBoolean opened = new AtomicBoolean();
         JLabel[] cover = new JLabel[1];
         SwingUtilities.invokeAndWait(() -> {
             JPanel card = CatalogCard.create("Title", "Source", "A long description", 6,
-                    Color.GREEN, "Open", Color.BLUE, label -> cover[0] = label, () -> opened.set(true));
+                    "Open", ThemePalette.byId(null), label -> cover[0] = label, () -> opened.set(true), null, null);
             assertNotNull(cover[0]);
             assertEquals("A long...", find(card, JTextArea.class).getText());
             find(card, JButton.class).doClick();
@@ -23,8 +57,8 @@ class CatalogCardTest {
     @Test void catalogMetadataIsDisplayedAsPlainText() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             String markup = "<html><b>Remote title</b>";
-            JPanel card = CatalogCard.create(markup, "Source", "", 6, Color.GREEN, "Open",
-                    Color.BLUE, label -> {}, () -> {});
+            JPanel card = CatalogCard.create(markup, "Source", "", 6, "Open",
+                    ThemePalette.byId(null), label -> {}, () -> {}, null, null);
             JLabel title = findLabel(card, markup);
             assertNotNull(title);
             assertNull(title.getClientProperty(javax.swing.plaf.basic.BasicHTML.propertyKey));
@@ -38,8 +72,8 @@ class CatalogCardTest {
             history.put("second", "Second");
             var saved = new java.util.LinkedHashMap<String, String>();
             var refreshed = new AtomicBoolean();
-            JPanel card = CatalogCard.create("First", "Source", "", 6, Color.GREEN, "Open",
-                    Color.BLUE, label -> {}, () -> {}, "Убрать из истории", () ->
+            JPanel card = CatalogCard.create("First", "Source", "", 6, "Open",
+                    ThemePalette.byId(null), label -> {}, () -> {}, "Убрать из истории", () ->
                             CatalogListControls.edit(new JPanel(), history, () -> history.remove("first"),
                                     () -> saved.putAll(history), () -> refreshed.set(true)));
 
@@ -66,6 +100,11 @@ class CatalogCardTest {
             }
         }
         return null;
+    }
+
+    private static void assertReadable(Color foreground, Color background) {
+        assertTrue(UiColors.contrast(foreground, background) >= 4.5,
+                () -> "Insufficient contrast: " + foreground + " on " + background);
     }
 
     private static <T extends Component> T find(Container root, Class<T> type) {

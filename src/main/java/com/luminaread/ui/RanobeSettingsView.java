@@ -13,15 +13,15 @@ final class RanobeSettingsView {
                    Consumer<String> theme, IntConsumer speed) {}
     private RanobeSettingsView() {}
 
-    static JPanel create(State state, Actions actions, Runnable close) {
+    static JPanel create(State state, Actions actions, Runnable close, ThemePalette theme) {
         JPanel content = new JPanel();
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setBackground(new Color(28, 30, 40));
+        content.setBackground(theme.getSurface());
         content.setBorder(new EmptyBorder(18, 22, 18, 22));
 
         JLabel modeLbl = new JLabel("Режим отображения:");
-        modeLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        modeLbl.setForeground(Color.WHITE);
+        modeLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        modeLbl.setForeground(theme.getTextPrimary());
 
         JPanel modeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         modeBar.setOpaque(false);
@@ -30,18 +30,20 @@ final class RanobeSettingsView {
         ButtonGroup bgMode = new ButtonGroup();
         bgMode.add(rbScroll); bgMode.add(rbPaged);
         for (JRadioButton rb : new JRadioButton[]{rbScroll, rbPaged}) {
-            rb.setOpaque(false); rb.setForeground(new Color(220, 225, 235));
+            rb.setOpaque(false);
+            rb.setForeground(theme.getTextPrimary());
+            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         }
         rbScroll.addActionListener(e -> { actions.mode().accept(RanobePanel.MODE_SCROLL); });
         rbPaged.addActionListener(e -> { actions.mode().accept(RanobePanel.MODE_PAGED); });
         modeBar.add(rbScroll); modeBar.add(rbPaged);
 
         JLabel fontLbl = new JLabel("Размер шрифта: " + state.fontSize() + " пт");
-        fontLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        fontLbl.setForeground(Color.WHITE);
+        fontLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        fontLbl.setForeground(theme.getTextPrimary());
 
         JSlider fontSlider = new JSlider(12, 36, state.fontSize());
-        fontSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(fontSlider, theme);
         fontSlider.setMaximumSize(new Dimension(460, 30));
         fontSlider.addChangeListener(e -> {
             int value = fontSlider.getValue();
@@ -53,17 +55,18 @@ final class RanobeSettingsView {
                 "Georgia", "Palatino", "Times New Roman", "Verdana", "Trebuchet MS", "Monospaced"
         });
         fontCombo.setSelectedItem(state.fontFamily());
+        ModernUiFactory.styleComboBox(fontCombo, theme);
         fontCombo.setMaximumSize(new Dimension(200, 28));
         fontCombo.addActionListener(e -> {
             actions.fontFamily().accept((String) fontCombo.getSelectedItem());
         });
 
         JLabel widthLbl = new JLabel("Ширина текстовой колонки: " + state.textBlockWidth() + " px");
-        widthLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        widthLbl.setForeground(Color.WHITE);
+        widthLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        widthLbl.setForeground(theme.getTextPrimary());
 
         JSlider widthSlider = new JSlider(500, 1600, state.textBlockWidth());
-        widthSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(widthSlider, theme);
         widthSlider.setMaximumSize(new Dimension(460, 30));
         widthSlider.addChangeListener(e -> {
             int value = widthSlider.getValue();
@@ -72,23 +75,23 @@ final class RanobeSettingsView {
         });
 
         JLabel themeLbl = new JLabel("Цветовая тема:");
-        themeLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        themeLbl.setForeground(Color.WHITE);
+        themeLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        themeLbl.setForeground(theme.getTextPrimary());
 
         JPanel themeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
         themeBar.setOpaque(false);
-        addThemeButton(themeBar, actions.theme(), "⬛ AMOLED", "NIGHT_AMOLED");
-        addThemeButton(themeBar, actions.theme(), "■ Nord", "NORD");
-        addThemeButton(themeBar, actions.theme(), "■ Сепия", "SEPIA");
-        addThemeButton(themeBar, actions.theme(), "◻ Бумага", "DAY_PAPER");
-        addThemeButton(themeBar, actions.theme(), "🍃 Мята", "MINT");
+        addThemeButton(themeBar, actions.theme(), theme, "⬛ AMOLED", "NIGHT_AMOLED");
+        addThemeButton(themeBar, actions.theme(), theme, "■ Nord", "NORD");
+        addThemeButton(themeBar, actions.theme(), theme, "■ Сепия", "SEPIA");
+        addThemeButton(themeBar, actions.theme(), theme, "◻ Бумага", "DAY_PAPER");
+        addThemeButton(themeBar, actions.theme(), theme, "🍃 Мята", "MINT");
 
         JLabel speedLbl = new JLabel("Скорость автопрокрутки: " + state.autoScrollSpeed() + " px/с");
-        speedLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
-        speedLbl.setForeground(Color.WHITE);
+        speedLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        speedLbl.setForeground(theme.getTextPrimary());
 
         JSlider speedSlider = new JSlider(10, 180, state.autoScrollSpeed());
-        speedSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(speedSlider, theme);
         speedSlider.setMaximumSize(new Dimension(460, 30));
         speedSlider.addChangeListener(e -> {
             int value = speedSlider.getValue();
@@ -97,10 +100,7 @@ final class RanobeSettingsView {
         });
 
         JButton closeBtn = new JButton("✓ Готово");
-        closeBtn.setFont(new Font("SansSerif", Font.BOLD, 13));
-        closeBtn.setBackground(new Color(67, 160, 71));
-        closeBtn.setForeground(Color.WHITE);
-        closeBtn.setFocusPainted(false);
+        ModernUiFactory.stylePrimaryButton(closeBtn, theme);
         closeBtn.setAlignmentX(Component.CENTER_ALIGNMENT);
         closeBtn.addActionListener(e -> close.run());
 
@@ -125,10 +125,8 @@ final class RanobeSettingsView {
         return content;
     }
 
-    private static void addThemeButton(JPanel bar, Consumer<String> choose, String name, String presetId) {
-        JButton button = new JButton(name);
-        button.setFont(new Font("SansSerif", Font.PLAIN, 12));
-        button.setFocusPainted(false);
+    private static void addThemeButton(JPanel bar, Consumer<String> choose, ThemePalette theme, String name, String presetId) {
+        JButton button = ModernUiFactory.createFlatButton(name, theme);
         button.addActionListener(e -> choose.accept(presetId));
         bar.add(button);
     }

@@ -68,6 +68,8 @@ final class BackupSection extends JPanel {
         title.setForeground(theme.getTextPrimary());
         status.setForeground(theme.getTextSecondary());
         includeBooks.setForeground(theme.getTextPrimary());
+        ModernUiFactory.stylePrimaryButton(export, theme);
+        ModernUiFactory.styleFlatButton(restore, theme);
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(theme.getBorder(), 1, true),
                 BorderFactory.createEmptyBorder(16, 18, 16, 18)));

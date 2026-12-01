@@ -25,6 +25,8 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.File;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -36,16 +38,19 @@ public class LibraryPanel extends JPanel {
     private final CollectionDialogs collections;
     private final LibraryStorageService storageService;
     private final BiConsumer<Book, Component> onOpenBook;
-    private final Runnable onNavigateToOnlineCatalog;
 
     private String activeShelfFilter = "ALL";
     private String activeSortMode = "RECENT";
 
-    private final JPanel topToolbar;
     private final JPanel filterBar;
     private final JTextField searchField;
+    private final JLabel searchLabel = new JLabel("Поиск:");
     private final JComboBox<String> sortCombo;
+    private final JButton addFileBtn = new JButton("Открыть файл");
+    private final JButton importFolderBtn = new JButton("Импорт папки");
+    private final JButton onlineBtn = new JButton("Скачать книги");
     private static final int PAGE_SIZE = 12;
+    private static final int TWO_COLUMN_WIDTH = 1120;
     private final JPanel pageBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
     private final JButton previousPage = new JButton("Назад");
     private final JButton nextPage = new JButton("Дальше");
@@ -67,40 +72,35 @@ public class LibraryPanel extends JPanel {
         this.storageService = storageService;
         this.collectionFilter = new CollectionPicker(this::refreshResults);
         collectionFilter.getAccessibleContext().setAccessibleName("Фильтр по коллекции");
-        this.collections = new CollectionDialogs(this, storageService, this::refreshBooksGrid);
+        this.collections = new CollectionDialogs(this, storageService, this::refreshBooksGrid, () -> currentTheme);
         this.onOpenBook = onOpenBook;
         this.bookImport = new BookImportDialog(this, new BookImport(storageService::importBookFile),
-                this::refreshBooksGrid, book -> onOpenBook.accept(book, null));
-        this.onNavigateToOnlineCatalog = onNavigateToOnlineCatalog;
+                this::refreshBooksGrid, book -> onOpenBook.accept(book, null), () -> currentTheme);
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));
+        setOpaque(false);
 
-        topToolbar = new JPanel(new BorderLayout(12, 6));
-        topToolbar.setBorder(BorderFactory.createEmptyBorder(14, 22, 8, 22));
+        JPanel topToolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
+        topToolbar.setOpaque(false);
+        topToolbar.setBorder(BorderFactory.createEmptyBorder(12, 14, 2, 14));
 
         JPanel leftActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         leftActions.setOpaque(false);
 
-        JButton addFileBtn = ModernUiFactory.createPrimaryButton("+ Открыть книгу / Файл", currentTheme);
         addFileBtn.addActionListener(e -> promptImportFiles());
-
-        JButton importFolderBtn = ModernUiFactory.createFlatButton("Импорт папки", currentTheme);
         importFolderBtn.addActionListener(e -> bookImport.chooseFolder());
-
-        JButton onlineBtn = ModernUiFactory.createFlatButton("Скачать книги онлайн", currentTheme);
         onlineBtn.addActionListener(e -> onNavigateToOnlineCatalog.run());
 
         leftActions.add(addFileBtn);
         leftActions.add(importFolderBtn);
         leftActions.add(onlineBtn);
 
-        JPanel rightSearch = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JPanel rightSearch = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         rightSearch.setOpaque(false);
 
         searchField = new JTextField(15);
-        searchField.setToolTipText("Поиск по названию, автору, серии или формату...");
-        ModernUiFactory.styleTextField(searchField, currentTheme);
+        searchField.setToolTipText("Поиск по названию, автору, серии или формату");
         searchField.getDocument().addDocumentListener(new DocumentListener() {
             @Override public void insertUpdate(DocumentEvent e) { refreshResults(); }
             @Override public void removeUpdate(DocumentEvent e) { refreshResults(); }
@@ -110,7 +110,7 @@ public class LibraryPanel extends JPanel {
         sortCombo = new JComboBox<>(new String[]{
                 "Недавние", "По названию", "По автору", "По прогрессу"
         });
-        sortCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        sortCombo.getAccessibleContext().setAccessibleName("Сортировка книг");
         sortCombo.addActionListener(e -> {
             int idx = sortCombo.getSelectedIndex();
             activeSortMode = switch (idx) {
@@ -122,18 +122,18 @@ public class LibraryPanel extends JPanel {
             refreshResults();
         });
 
-        JLabel searchLbl = new JLabel("Поиск:");
-        searchLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        rightSearch.add(searchLbl);
+        searchLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        searchLabel.setLabelFor(searchField);
+        rightSearch.add(searchLabel);
         rightSearch.add(searchField);
         rightSearch.add(sortCombo);
 
-        topToolbar.add(leftActions, BorderLayout.WEST);
-        topToolbar.add(rightSearch, BorderLayout.EAST);
+        topToolbar.add(leftActions);
+        topToolbar.add(rightSearch);
 
-        filterBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 6));
-        filterBar.setBorder(BorderFactory.createEmptyBorder(0, 22, 10, 22));
-        rebuildFilterButtons();
+        filterBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
+        filterBar.setOpaque(false);
+        filterBar.setBorder(BorderFactory.createEmptyBorder(0, 22, 8, 22));
 
         JPanel headerContainer = new JPanel(new BorderLayout());
         headerContainer.setOpaque(false);
@@ -143,6 +143,7 @@ public class LibraryPanel extends JPanel {
 
         cardsGridPanel = new JPanel(new GridLayout(0, 1, 14, 14));
         cardsGridPanel.setBorder(BorderFactory.createEmptyBorder(14, 22, 24, 22));
+        cardsGridPanel.setOpaque(false);
 
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.setOpaque(false);
@@ -150,7 +151,21 @@ public class LibraryPanel extends JPanel {
 
         gridScrollPane = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(wrapper));
         gridScrollPane.setBorder(BorderFactory.createEmptyBorder());
+        gridScrollPane.setOpaque(false);
+        gridScrollPane.getViewport().setOpaque(false);
+        gridScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         gridScrollPane.getVerticalScrollBar().setUnitIncrement(42);
+        gridScrollPane.getViewport().addComponentListener(new ComponentAdapter() {
+            @Override public void componentResized(ComponentEvent event) {
+                if (cardsGridPanel.getLayout() instanceof GridLayout grid) {
+                    int columns = columnCount(cardsGridPanel.getComponentCount());
+                    if (grid.getColumns() != columns) {
+                        grid.setColumns(columns);
+                        cardsGridPanel.revalidate();
+                    }
+                }
+            }
+        });
         add(gridScrollPane, BorderLayout.CENTER);
 
         previousPage.addActionListener(e -> turnPage(page - 1));
@@ -239,7 +254,8 @@ public class LibraryPanel extends JPanel {
         addShelfFilterButton("Избранное", "FAVORITES");
         addShelfFilterButton("Прочитано", "FINISHED");
         filterBar.add(collectionFilter);
-        var manage = ModernUiFactory.createFlatButton("Управлять коллекциями", currentTheme);
+        var manage = ModernUiFactory.createFlatButton("Коллекции…", currentTheme);
+        manage.getAccessibleContext().setAccessibleName("Управлять коллекциями");
         manage.addActionListener(event -> collections.manage(collectionFilter.selectedId()));
         filterBar.add(manage);
         filterBar.revalidate();
@@ -279,6 +295,10 @@ public class LibraryPanel extends JPanel {
         gridScrollPane.getVerticalScrollBar().setValue(0);
     }
 
+    private int columnCount(int bookCount) {
+        return bookCount > 1 && gridScrollPane.getViewport().getWidth() >= TWO_COLUMN_WIDTH ? 2 : 1;
+    }
+
     private void renderPage() {
         endArrival();
         readButtons.clear();
@@ -292,19 +312,14 @@ public class LibraryPanel extends JPanel {
 
         if (books.isEmpty()) {
             cardsGridPanel.setLayout(new BorderLayout());
-            JLabel emptyLbl = new JLabel(
-                    "<html><div style='text-align:center; padding:40px;'>"
-                            + "<h2>На этой полке пока нет книг</h2>"
-                            + "<p>Нажмите <b>«+ Открыть книгу / Файл»</b> для добавления FB2, EPUB, PDF, TXT, MD, HTML или CBZ,<br/>"
-                            + "либо перейдите в раздел <b>«Скачать книги онлайн»</b>.</p></div></html>",
-                    SwingConstants.CENTER
-            );
-            emptyLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
-            emptyLbl.setForeground(currentTheme.getTextSecondary());
+            String message = searchField.getText().isBlank() ? "На этой полке пока нет книг" : "Книги не найдены";
+            JLabel emptyLbl = new JLabel(message, SwingConstants.CENTER);
+            emptyLbl.setBorder(BorderFactory.createEmptyBorder(44, 0, 44, 0));
+            emptyLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 18));
+            emptyLbl.setForeground(currentTheme.getTextPrimary());
             cardsGridPanel.add(emptyLbl, BorderLayout.CENTER);
         } else {
-            int cols = books.size() == 1 ? 1 : 2;
-            cardsGridPanel.setLayout(new GridLayout(0, cols, 16, 16));
+            cardsGridPanel.setLayout(new GridLayout(0, columnCount(books.size()), 16, 16));
             for (Book book : books) {
                 cardsGridPanel.add(createBookCard(book));
             }
@@ -314,12 +329,10 @@ public class LibraryPanel extends JPanel {
     }
 
     private JPanel createBookCard(Book book) {
-        BookCard card = new BookCard(16, currentTheme.getTextPrimary(), currentTheme.getTextSecondary());
+        BookCard card = new BookCard(16, currentTheme.getTextSecondary());
         card.setBackground(currentTheme.getCardBackground());
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(14, 16, 14, 16)
-        ));
+        card.setCardBorder(currentTheme.getBorder());
+        card.setBorder(BorderFactory.createEmptyBorder(15, 17, 15, 17));
 
         JLabel coverLabel = new JLabel(ModernUiFactory.getOrCreateBookCoverIcon(book, 92, 134));
         coverLabel.setVerticalAlignment(SwingConstants.TOP);
@@ -348,10 +361,7 @@ public class LibraryPanel extends JPanel {
         metaLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JProgressBar progressBar = new JProgressBar(0, 100);
-        // Aqua can restart the native animation while capturing a transition of a removed card.
-        progressBar.setUI(new javax.swing.plaf.basic.BasicProgressBarUI());
-        progressBar.setForeground(currentTheme.getAccent());
-        progressBar.setBackground(currentTheme.getSurface());
+        ModernUiFactory.styleProgressBar(progressBar, currentTheme);
         progressBar.setValue((int) Math.round(book.getProgressPercent()));
         progressBar.setStringPainted(true);
         progressBar.setFont(ModernUiFactory.uiFont(Font.PLAIN, 11));
@@ -405,7 +415,6 @@ public class LibraryPanel extends JPanel {
         infoPanel.add(actionsRow);
 
         card.add(infoPanel, BorderLayout.CENTER);
-        card.trackInteraction();
         return card;
     }
 
@@ -426,11 +435,16 @@ public class LibraryPanel extends JPanel {
         );
         Object[] options = {"Коллекции…", "Закрыть"};
         var details = new javax.swing.JTextArea(message, 12, 54);
+        details.setBackground(currentTheme.getCardBackground());
+        details.setForeground(currentTheme.getTextPrimary());
+        details.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         details.setEditable(false);
         details.setLineWrap(true);
         details.setWrapStyleWord(true);
         details.setCaretPosition(0);
-        int choice = JOptionPane.showOptionDialog(this, new JScrollPane(details), "Информация о книге",
+        var scroll = new JScrollPane(details);
+        ModernUiFactory.styleScrollPane(scroll, currentTheme);
+        int choice = JOptionPane.showOptionDialog(this, scroll, "Информация о книге",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
         if (choice == 0) collections.editMembership(book);
     }
@@ -449,13 +463,16 @@ public class LibraryPanel extends JPanel {
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
-        topToolbar.setBackground(theme.getSurface());
-        filterBar.setBackground(theme.getSurface());
+        searchLabel.setForeground(theme.getTextPrimary());
         pageLabel.setForeground(theme.getTextPrimary());
-        cardsGridPanel.setBackground(theme.getBackground());
-        gridScrollPane.getViewport().setBackground(theme.getBackground());
         ModernUiFactory.styleTextField(searchField, theme);
+        ModernUiFactory.styleComboBox(sortCombo, theme);
+        ModernUiFactory.styleComboBox(collectionFilter, theme);
+        ModernUiFactory.stylePrimaryButton(addFileBtn, theme);
+        ModernUiFactory.styleFlatButton(importFolderBtn, theme);
+        ModernUiFactory.styleFlatButton(onlineBtn, theme);
+        ModernUiFactory.styleFlatButton(previousPage, theme);
+        ModernUiFactory.styleFlatButton(nextPage, theme);
         rebuildFilterButtons();
         refreshBooksGrid();
     }

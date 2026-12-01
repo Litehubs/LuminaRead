@@ -17,8 +17,7 @@ final class CollectionPicker extends JComboBox<CollectionPicker.Option> {
     private List<Option> options = List.of();
 
     CollectionPicker(Runnable selected) {
-        setPrototypeDisplayValue(new Option(null, "Без фильтра по коллекции"));
-        ModernUiFactory.applyReadableComboColors(this);
+        setPrototypeDisplayValue(new Option(null, "Все коллекции"));
         addActionListener(event -> {
             if (!refreshing) selected.run();
         });

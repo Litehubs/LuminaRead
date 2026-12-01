@@ -24,4 +24,10 @@ class ReaderMarkupDecoratorTest {
         assertTrue(result.contains("background-color:#FDE047"));
         assertFalse(result.contains("display:none"));
     }
+
+    @Test void importedDarkHighlightsUseLightText() {
+        var highlight = new Highlight("book", "title", 0, "chapter", "sample", "", "#222");
+        String result = ReaderMarkupDecorator.decorate("<p>sample</p>", List.of(highlight), 0);
+        assertTrue(result.contains("background-color:#222222; color:#ffffff"));
+    }
 }

@@ -14,6 +14,7 @@ import javax.swing.SwingConstants;
 import javax.swing.Timer;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.event.HierarchyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
@@ -41,6 +42,7 @@ final class PdfThumbnails extends JScrollPane {
         setHorizontalScrollBarPolicy(HORIZONTAL_SCROLLBAR_NEVER);
         setPreferredSize(new Dimension(151, 0));
         list.getAccessibleContext().setAccessibleName("Миниатюры PDF");
+        list.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(THUMB_HEIGHT + 28);
         list.setFixedCellWidth(THUMB_WIDTH + 16);
@@ -105,10 +107,12 @@ final class PdfThumbnails extends JScrollPane {
     }
 
     void applyTheme(ThemePalette theme) {
+        setBackground(theme.getSurface());
+        getViewport().setBackground(theme.getSurface());
         list.setBackground(theme.getSurface());
         list.setForeground(theme.getTextPrimary());
-        list.setSelectionBackground(theme.getCardBackground());
-        list.setSelectionForeground(theme.getTextPrimary());
+        list.setSelectionBackground(theme.getAccent());
+        list.setSelectionForeground(theme.getTextOnAccent());
         setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, theme.getBorder()));
     }
 

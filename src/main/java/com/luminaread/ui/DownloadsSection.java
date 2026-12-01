@@ -146,6 +146,7 @@ final class DownloadsSection extends JPanel {
         rightCol.setOpaque(false);
 
         JProgressBar bar = new JProgressBar(0, 100);
+        ModernUiFactory.styleProgressBar(bar, theme);
         bar.setValue(task.getProgressPercent());
         bar.setString(task.getProgressPercent() + "%");
         bar.setStringPainted(true);

@@ -5,15 +5,20 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JSlider;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Dialog;
 import java.awt.FlowLayout;
-import java.awt.GridLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import java.awt.event.KeyEvent;
 import java.util.function.Consumer;
 
 final class ReaderTypographyDialog {
@@ -26,19 +31,20 @@ final class ReaderTypographyDialog {
                 "Настройки чтения и оформления",
                 Dialog.ModalityType.APPLICATION_MODAL
         );
-        dialog.setLayout(new BorderLayout(12, 12));
+        dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+        dialog.setLayout(new BorderLayout());
+        dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
 
-        JPanel form = new JPanel(new GridLayout(0, 2, 12, 10));
+        JPanel form = new JPanel(new GridBagLayout());
         form.setBorder(BorderFactory.createEmptyBorder(18, 22, 18, 22));
+        form.setBackground(currentTheme.getBackground());
 
         JComboBox<ThemePalette> themeCombo = new JComboBox<>(
                 ThemePalette.PRESETS.values().toArray(new ThemePalette[0]));
-        themeCombo.setSelectedItem(ThemePalette.byId(s.getThemeId()));
+        themeCombo.setSelectedItem(currentTheme);
 
-        JComboBox<String> fontCombo = new JComboBox<>(new String[]{
-                "Georgia", "Palatino", "Times New Roman", "Arial", "Helvetica Neue", "Verdana", "Monospaced"
-        });
-        fontCombo.setSelectedItem(s.getFontFamily());
+        var fontCombo = new BookFontPicker(s.getFontFamily());
 
         JSlider fontSizeSlider = new JSlider(12, 36, s.getFontSize());
         fontSizeSlider.setMajorTickSpacing(4);
@@ -46,7 +52,7 @@ final class ReaderTypographyDialog {
         fontSizeSlider.setPaintLabels(true);
 
         JComboBox<String> lineHeightCombo = new JComboBox<>(new String[]{
-                "1.2 (Плотное)", "1.4 (Стандартное)", "1.6 (Комфортное)", "1.8 (Воздушное)", "2.0 (Двойной интервал)"
+                "1.2", "1.4", "1.6", "1.8", "2.0"
         });
         int lhIndex = (int) Math.round((s.getLineHeight() - 1.2) / 0.2);
         lineHeightCombo.setSelectedIndex(Math.max(0, Math.min(4, lhIndex)));
@@ -70,33 +76,22 @@ final class ReaderTypographyDialog {
         JSlider autoScrollSpeedSlider = new JSlider(10, 150, s.getAutoScrollSpeed());
         JSlider ttsRateSlider = new JSlider(110, 300, s.getTtsRateWpm());
 
-        form.add(new JLabel("Цветовая тема:"));
-        ModernUiFactory.applyReadableComboColors(themeCombo);
-        form.add(themeCombo);
-        form.add(new JLabel("Шрифт:"));
-        ModernUiFactory.applyReadableComboColors(fontCombo);
-        form.add(fontCombo);
-        form.add(new JLabel("Размер шрифта (пт):"));
-        form.add(fontSizeSlider);
-        form.add(new JLabel("Межстрочный интервал:"));
-        ModernUiFactory.applyReadableComboColors(lineHeightCombo);
-        form.add(lineHeightCombo);
-        form.add(new JLabel("Выравнивание текста:"));
-        ModernUiFactory.applyReadableComboColors(alignCombo);
-        form.add(alignCombo);
-        form.add(new JLabel("Боковые поля страницы (px):"));
-        form.add(marginSlider);
-        form.add(new JLabel("Режим чтения:"));
-        ModernUiFactory.applyReadableComboColors(modeCombo);
-        form.add(modeCombo);
-        form.add(new JLabel("Книжный разворот:"));
-        form.add(twoColCheck);
-        form.add(new JLabel("Скорость автопрокрутки:"));
-        form.add(autoScrollSpeedSlider);
-        form.add(new JLabel("Скорость чтения вслух (TTS слов/мин):"));
-        form.add(ttsRateSlider);
+        addRow(form, "Цветовая тема", themeCombo, currentTheme);
+        addRow(form, "Шрифт книги", fontCombo, currentTheme);
+        addRow(form, "Размер шрифта, пт", fontSizeSlider, currentTheme);
+        addRow(form, "Межстрочный интервал", lineHeightCombo, currentTheme);
+        addRow(form, "Выравнивание текста", alignCombo, currentTheme);
+        addRow(form, "Боковые поля, пиксели", marginSlider, currentTheme);
+        addRow(form, "Режим чтения", modeCombo, currentTheme);
+        addRow(form, "Книжный разворот", twoColCheck, currentTheme);
+        addRow(form, "Скорость автопрокрутки", autoScrollSpeedSlider, currentTheme);
+        addRow(form, "Скорость озвучки, слов в минуту", ttsRateSlider, currentTheme);
 
         JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 10));
+        btnRow.setBackground(currentTheme.getSurface());
+        btnRow.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, currentTheme.getBorder()));
+        JButton cancelBtn = ModernUiFactory.createFlatButton("Отмена", currentTheme);
+        cancelBtn.addActionListener(event -> dialog.dispose());
         JButton applyBtn = ModernUiFactory.createPrimaryButton("Применить настройки", currentTheme);
         applyBtn.addActionListener(e -> {
             ThemePalette chosenTheme = (ThemePalette) themeCombo.getSelectedItem();
@@ -133,11 +128,44 @@ final class ReaderTypographyDialog {
             dialog.dispose();
         });
 
+        btnRow.add(cancelBtn);
         btnRow.add(applyBtn);
+        dialog.getRootPane().setDefaultButton(applyBtn);
         dialog.add(form, BorderLayout.CENTER);
         dialog.add(btnRow, BorderLayout.SOUTH);
         dialog.pack();
         dialog.setLocationRelativeTo(owner);
         dialog.setVisible(true);
+    }
+
+    private static void addRow(JPanel form, String text, JComponent control, ThemePalette theme) {
+        JLabel label = new JLabel(text);
+        label.setForeground(theme.getTextPrimary());
+        label.setLabelFor(control);
+        if (control instanceof JComboBox<?> combo) {
+            ModernUiFactory.styleComboBox(combo, theme);
+        } else if (control instanceof JSlider slider) {
+            ModernUiFactory.styleSlider(slider, theme);
+            if (slider.getLabelTable() != null) {
+                var ticks = slider.getLabelTable().elements();
+                while (ticks.hasMoreElements()) {
+                    if (ticks.nextElement() instanceof JComponent tickLabel) tickLabel.setForeground(theme.getTextPrimary());
+                }
+            }
+        } else {
+            control.setOpaque(false);
+            control.setForeground(theme.getTextPrimary());
+        }
+        var cell = new GridBagConstraints();
+        cell.gridy = form.getComponentCount() / 2;
+        cell.gridx = 0;
+        cell.anchor = GridBagConstraints.LINE_START;
+        cell.insets = new Insets(5, 0, 5, 14);
+        form.add(label, cell);
+        cell.gridx = 1;
+        cell.weightx = 1;
+        cell.fill = GridBagConstraints.HORIZONTAL;
+        cell.insets = new Insets(5, 0, 5, 0);
+        form.add(control, cell);
     }
 }

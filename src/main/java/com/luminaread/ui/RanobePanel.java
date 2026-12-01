@@ -9,6 +9,7 @@ import com.luminaread.service.IRanobeService;
 import com.luminaread.service.MediaCacheService;
 import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.ChapterUpdates;
+import com.luminaread.util.WrapLayout;
 import com.luminaread.service.ranobe.RanobeCoverLoader;
 import com.luminaread.util.LatestRequest;
 
@@ -106,7 +107,13 @@ public class RanobePanel extends JPanel {
 
     private AutoScrollController autoScroll;
     private boolean searchStarted;
-    private ThemePalette currentTheme = ThemePalette.byId("NIGHT_AMOLED");
+    private ThemePalette currentTheme = ThemePalette.byId(null);
+    private final CatalogExploreView exploreView;
+    private JPanel detailsToolbar;
+    private TitleDetailsCard infoCard;
+    private TitleChapterBrowser chapterBrowser;
+    private JPanel readerToolbar;
+    private JPanel readerFooter;
 
     RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch) {
         this(onToggleSidebar, ranobeService, initialSearch,
@@ -119,11 +126,13 @@ public class RanobePanel extends JPanel {
         this.ranobeService = Objects.requireNonNull(ranobeService);
         this.coverLoader = Objects.requireNonNull(coverLoader);
         setLayout(new BorderLayout());
-        setBackground(new Color(20, 22, 29));
+        setOpaque(false);
+        mainContainer.setOpaque(false);
 
         loadPreferences();
 
-        mainContainer.addCard("EXPLORE", buildExploreView());
+        exploreView = buildExploreView();
+        mainContainer.addCard("EXPLORE", exploreView);
         mainContainer.addCard("DETAILS", buildDetailsView());
 
         readerScrollPane = buildReaderScrollPane();
@@ -131,6 +140,7 @@ public class RanobePanel extends JPanel {
 
         add(mainContainer, BorderLayout.CENTER);
 
+        applyTheme(currentTheme);
         yandexService.addListener(authListener);
         updateAuthButtonState(yandexService.account());
 
@@ -214,17 +224,15 @@ public class RanobePanel extends JPanel {
     private void updateAuthButtonState(YandexAuthService.Account account) {
         if (account.status() == YandexAuthService.Status.VERIFIED) {
             authBtn.setText("🟡 " + account.profile().title());
-            authBtn.setBackground(new Color(255, 214, 0));
-            authBtn.setForeground(new Color(20, 20, 20));
+            ModernUiFactory.stylePrimaryButton(authBtn, currentTheme);
         } else {
             authBtn.setText(account.status() == YandexAuthService.Status.SAVED
                     ? "🟡 Войти снова" : "🟡 Войти через Яндекс ID");
-            authBtn.setBackground(new Color(55, 60, 75));
-            authBtn.setForeground(new Color(230, 235, 245));
+            ModernUiFactory.styleFlatButton(authBtn, currentTheme);
         }
     }
 
-    private JPanel buildExploreView() {
+    private CatalogExploreView buildExploreView() {
         authBtn.addActionListener(e -> showAuthDialog());
         categoryTabs.addActionListener(e -> onCategoryChanged());
         clearHistoryButton.setVisible(false);
@@ -233,11 +241,10 @@ public class RanobePanel extends JPanel {
         searchField.setToolTipText("Поиск новелл и ранобэ по названию");
         searchField.addActionListener(e -> startSearchFromField());
         JButton find = new JButton("🔍 Найти ранобэ");
-        find.setBackground(new Color(67, 160, 71));
         find.addActionListener(e -> startSearchFromField());
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
-        return new CatalogExploreView("📜 LuminaRead — Ранобэ и новеллы", new Color(129, 199, 132),
+        return new CatalogExploreView("Ранобэ и новеллы",
                 authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
     }
 
@@ -304,7 +311,7 @@ public class RanobePanel extends JPanel {
         String lastRead = lastReadChapterMap.getOrDefault(item.id, "");
         String badge = "RanobeLib • " + item.rating + (lastRead.isEmpty() ? "" : " • Читаете: " + lastRead);
         return CatalogCard.create(item.getDisplayTitle(), badge, item.description, 130,
-                new Color(129, 199, 132), "Открыть ранобэ 📜", new Color(56, 142, 60), cover -> {
+                "Открыть ранобэ 📜", currentTheme, cover -> {
                     if (item.coverUrl == null || item.coverUrl.isEmpty()) return;
                     workers.execute(() -> {
                         Image image = coverLoader.apply(item.coverUrl);
@@ -319,13 +326,12 @@ public class RanobePanel extends JPanel {
 
     private JPanel buildDetailsView() {
         JPanel panel = new JPanel(new BorderLayout(16, 16));
-        panel.setBackground(new Color(20, 22, 29));
+        panel.setOpaque(false);
         panel.setBorder(new EmptyBorder(18, 22, 18, 22));
 
-        JPanel topNav = new JPanel(new BorderLayout());
-        topNav.setOpaque(false);
+        detailsToolbar = new JPanel(new BorderLayout());
+        detailsToolbar.setOpaque(false);
         JButton backBtn = new JButton("← Назад в каталог ранобэ");
-        backBtn.setFocusPainted(false);
         backBtn.addActionListener(e -> {
             detailRequests.invalidate();
             loadToken.incrementAndGet();
@@ -334,7 +340,6 @@ public class RanobePanel extends JPanel {
             mainContainer.showCard("EXPLORE", this::showSidebar);
         });
 
-        favToggleBtn.setFocusPainted(false);
         favToggleBtn.addActionListener(e -> {
             if (currentRanobe == null) return;
             if (favoriteRanobe.containsKey(currentRanobe.id)) {
@@ -347,27 +352,24 @@ public class RanobePanel extends JPanel {
             savePreferences();
         });
 
-        topNav.add(backBtn, BorderLayout.WEST);
-        topNav.add(favToggleBtn, BorderLayout.EAST);
+        detailsToolbar.add(backBtn, BorderLayout.WEST);
+        detailsToolbar.add(favToggleBtn, BorderLayout.EAST);
 
-        TitleDetailsCard infoCard = new TitleDetailsCard(detailCover, detailTitle, detailBadges,
-                detailDesc, new Color(129, 199, 132));
+        infoCard = new TitleDetailsCard(detailCover, detailTitle, detailBadges, detailDesc, currentTheme);
 
         infoCard.addCoverControl(Box.createVerticalStrut(10));
         sortOrderBtn.setAlignmentX(Component.LEFT_ALIGNMENT);
         sortOrderBtn.setMaximumSize(new Dimension(150, 28));
-        sortOrderBtn.setFocusPainted(false);
         sortOrderBtn.addActionListener(e -> toggleChapterSortOrder());
         infoCard.addCoverControl(sortOrderBtn);
 
         readerTitleLabel.putClientProperty("html.disable", Boolean.TRUE);
         JPanel filter = new JPanel(new BorderLayout(8, 0));
         filter.setOpaque(false);
-        chapterSearchField.setFont(new Font("SansSerif", Font.PLAIN, 13));
+        chapterSearchField.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         chapterSearchField.setToolTipText("Фильтр глав по номеру или названию");
         chapterSearchField.addActionListener(e -> filterChapters(chapterSearchField.getText()));
         JLabel filterLabel = new JLabel("Поиск главы:");
-        filterLabel.setForeground(Color.LIGHT_GRAY);
         filterLabel.setLabelFor(chapterSearchField);
         filter.add(filterLabel, BorderLayout.WEST);
         filter.add(chapterSearchField, BorderLayout.CENTER);
@@ -375,10 +377,10 @@ public class RanobePanel extends JPanel {
         JPanel body = new JPanel(new BorderLayout(0, 12));
         body.setOpaque(false);
         body.add(infoCard, BorderLayout.NORTH);
-        body.add(new TitleChapterBrowser(chapterJList, chapterStatus, filter,
-                new Color(67, 160, 71), this::openChapterAtIndex), BorderLayout.CENTER);
+        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, filter, this::openChapterAtIndex);
+        body.add(chapterBrowser, BorderLayout.CENTER);
 
-        panel.add(topNav, BorderLayout.NORTH);
+        panel.add(detailsToolbar, BorderLayout.NORTH);
         panel.add(body, BorderLayout.CENTER);
         return panel;
     }
@@ -543,82 +545,50 @@ public class RanobePanel extends JPanel {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(getThemeBackground());
 
-        JPanel toolbar = new JPanel(new BorderLayout(8, 0)) {
-            @Override
-            public void doLayout() {
-                super.doLayout();
-                Component west = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.WEST);
-                Component east = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.EAST);
-                Component center = ((BorderLayout) getLayout()).getLayoutComponent(BorderLayout.CENTER);
-                if (west != null && east != null && west.isVisible() && east.isVisible()) {
-                    int westRight = west.getX() + west.getWidth();
-                    if (east.getX() < westRight + 6) {
-                        if (center != null) {
-                            center.setBounds(0, 0, 0, 0);
-                        }
-                        int newEastX = westRight + 6;
-                        int availW = Math.max(0, getWidth() - newEastX - 4);
-                        east.setBounds(newEastX, east.getY(), availW, east.getHeight());
-                    }
-                }
-            }
-        };
-        toolbar.setBackground(new Color(26, 28, 36));
-        toolbar.setBorder(new EmptyBorder(8, 14, 8, 14));
+        readerToolbar = new JPanel(new BorderLayout(0, 7));
+        readerToolbar.setBorder(new EmptyBorder(10, 0, 8, 0));
+        JPanel controls = new JPanel(new WrapLayout(FlowLayout.LEFT, 6, 4));
+        controls.setOpaque(false);
+        controls.setBorder(new EmptyBorder(0, 8, 0, 8));
 
-        JPanel leftNav = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        leftNav.setOpaque(false);
         JButton backBtn = new JButton("← К главам");
-        backBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        backBtn.setFocusPainted(false);
+        backBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         backBtn.addActionListener(e -> {
             stopAutoScroll();
             loadToken.incrementAndGet();
             mainContainer.showCard("DETAILS", this::showSidebar);
         });
 
-        textSettingsBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        textSettingsBtn.setBackground(new Color(67, 160, 71));
-        textSettingsBtn.setForeground(Color.WHITE);
-        textSettingsBtn.setFocusPainted(false);
+        textSettingsBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         textSettingsBtn.setToolTipText("Настройки шрифта, размера, полей и темы чтения");
         textSettingsBtn.addActionListener(e -> showTextSettingsDialog());
 
-        zenBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        zenBtn.setFocusPainted(false);
+        zenBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         zenBtn.setToolTipText("Дзен-режим: скрыть боковую панель приложения для чтения (F11)");
         zenBtn.addActionListener(e -> toggleZenMode());
 
-        leftNav.add(backBtn);
-        leftNav.add(textSettingsBtn);
-        leftNav.add(zenBtn);
+        controls.add(backBtn);
+        controls.add(textSettingsBtn);
+        controls.add(zenBtn);
 
-        readerTitleLabel.setForeground(Color.WHITE);
-        readerTitleLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
-        readerTitleLabel.setHorizontalAlignment(SwingConstants.CENTER);
+        readerTitleLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
+        readerTitleLabel.setHorizontalAlignment(SwingConstants.LEADING);
+        readerTitleLabel.setBorder(new EmptyBorder(0, 14, 0, 14));
 
-        JPanel controls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        controls.setOpaque(false);
 
-        btnModeScroll.setFont(new Font("SansSerif", Font.BOLD, 12));
-        btnModePaged.setFont(new Font("SansSerif", Font.BOLD, 12));
-        btnModeScroll.setFocusPainted(false);
-        btnModePaged.setFocusPainted(false);
+        btnModeScroll.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
+        btnModePaged.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         btnModeScroll.addActionListener(e -> setReadingMode(MODE_SCROLL));
         btnModePaged.addActionListener(e -> setReadingMode(MODE_PAGED));
         updateModeButtonsVisual();
 
-        prevPageBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        nextPageBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        prevPageBtn.setFocusPainted(false);
-        nextPageBtn.setFocusPainted(false);
-        pageCounterLabel.setForeground(new Color(220, 225, 235));
-        pageCounterLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
+        prevPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
+        nextPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
+        pageCounterLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevPageBtn.addActionListener(e -> navigatePage(-1));
         nextPageBtn.addActionListener(e -> navigatePage(1));
 
-        autoScrollBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
-        autoScrollBtn.setFocusPainted(false);
+        autoScrollBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         autoScrollBtn.addActionListener(e -> toggleAutoScroll());
 
         controls.add(btnModeScroll);
@@ -629,35 +599,30 @@ public class RanobePanel extends JPanel {
         controls.add(nextPageBtn);
         controls.add(autoScrollBtn);
 
-        toolbar.add(leftNav, BorderLayout.WEST);
-        toolbar.add(readerTitleLabel, BorderLayout.CENTER);
-        toolbar.add(controls, BorderLayout.EAST);
+        readerToolbar.add(readerTitleLabel, BorderLayout.NORTH);
+        readerToolbar.add(controls, BorderLayout.CENTER);
 
-        panel.add(toolbar, BorderLayout.NORTH);
+        panel.add(readerToolbar, BorderLayout.NORTH);
         panel.add(readerScrollPane, BorderLayout.CENTER);
 
-        JPanel bottomBar = new JPanel(new BorderLayout());
-        bottomBar.setBackground(new Color(26, 28, 36));
-        bottomBar.setBorder(new EmptyBorder(6, 16, 6, 16));
+        readerFooter = new JPanel(new BorderLayout());
+        readerFooter.setBorder(new EmptyBorder(6, 16, 6, 16));
 
         JPanel chNav = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 0));
         chNav.setOpaque(false);
         JButton prevChBtn = new JButton("⏮ Предыдущая глава");
         JButton nextChBtn = new JButton("Следующая глава ⏭");
-        prevChBtn.setFocusPainted(false);
-        nextChBtn.setFocusPainted(false);
         prevChBtn.addActionListener(e -> navigateChapter(-1));
         nextChBtn.addActionListener(e -> navigateChapter(1));
         chNav.add(prevChBtn);
         chNav.add(nextChBtn);
 
-        progressPctLabel.setForeground(new Color(180, 185, 200));
-        progressPctLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
+        progressPctLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
 
-        bottomBar.add(progressPctLabel, BorderLayout.WEST);
-        bottomBar.add(chNav, BorderLayout.CENTER);
+        readerFooter.add(progressPctLabel, BorderLayout.WEST);
+        readerFooter.add(chNav, BorderLayout.CENTER);
 
-        panel.add(bottomBar, BorderLayout.SOUTH);
+        panel.add(readerFooter, BorderLayout.SOUTH);
 
         panel.setFocusable(true);
         panel.addKeyListener(new KeyAdapter() {
@@ -698,10 +663,8 @@ public class RanobePanel extends JPanel {
 
     private void updateModeButtonsVisual() {
         boolean isScroll = (readingMode == MODE_SCROLL);
-        btnModeScroll.setBackground(isScroll ? new Color(67, 160, 71) : new Color(45, 50, 65));
-        btnModeScroll.setForeground(Color.WHITE);
-        btnModePaged.setBackground(!isScroll ? new Color(67, 160, 71) : new Color(45, 50, 65));
-        btnModePaged.setForeground(Color.WHITE);
+        CatalogToolbar.styleMode(btnModeScroll, isScroll, currentTheme);
+        CatalogToolbar.styleMode(btnModePaged, !isScroll, currentTheme);
 
         prevPageBtn.setVisible(!isScroll);
         pageCounterLabel.setVisible(!isScroll);
@@ -746,7 +709,7 @@ public class RanobePanel extends JPanel {
         if (readingMode != MODE_SCROLL) return;
         stopAutoScroll();
         autoScrollBtn.setText("⏸ Пауза");
-        autoScrollBtn.setBackground(new Color(239, 108, 0));
+        CatalogToolbar.styleMode(autoScrollBtn, true, currentTheme);
         if (autoScroll == null) {
             autoScroll = new AutoScrollController(readerScrollPane, () -> autoScrollSpeed, 16,
                     true, position -> SmoothScrollUtil.syncTarget(readerScrollPane, position), () -> {
@@ -760,7 +723,7 @@ public class RanobePanel extends JPanel {
     void stopAutoScroll() {
         if (autoScroll != null) autoScroll.stop();
         autoScrollBtn.setText("▶ Автоскролл");
-        autoScrollBtn.setBackground(new Color(67, 160, 71));
+        CatalogToolbar.styleMode(autoScrollBtn, false, currentTheme);
     }
 
     private void showChapterListError(String titleType, Throwable error) {
@@ -782,8 +745,8 @@ public class RanobePanel extends JPanel {
         final String requestedTitleId = currentRanobe != null ? currentRanobe.id : null;
 
         readerTitleLabel.setText(currentChapter.toString() + " — загрузка...");
-        textEditorPane.setText("<html><body style='text-align:center; padding:50px; color:#aaa; font-family:sans-serif;'>"
-                + "<h2>⏳ Загрузка главы " + com.luminaread.util.HtmlSanitizer.escapeHtml(requestedChapter.number) + "...</h2></body></html>");
+        showChapterStatus("<h2>Загрузка главы "
+                + com.luminaread.util.HtmlSanitizer.escapeHtml(requestedChapter.number) + "…</h2>");
         mainContainer.showCard("READER");
 
         workers.submit(() -> token == loadToken.get(), () -> {
@@ -803,9 +766,8 @@ public class RanobePanel extends JPanel {
             renderChapterText();
         }, error -> {
             LOG.log(java.util.logging.Level.WARNING, "Ошибка загрузки главы ранобэ", error);
-            textEditorPane.setText("<html><body style='text-align:center; padding:50px; color:#ff8a65; font-family:sans-serif;'>"
-                    + "<h2>⚠️ Не удалось загрузить главу</h2>"
-                    + "<p>Возможно, глава платная или доступна только на сайте.</p></body></html>");
+            showChapterStatus("<h2>Не удалось загрузить главу</h2>"
+                    + "<p>Возможно, глава платная или доступна только на сайте.</p>");
         });
     }
 
@@ -891,9 +853,17 @@ public class RanobePanel extends JPanel {
     }
 
     private void setEditorHtmlContent(String bodyInnerHtml) {
-        Color accent = currentTheme != null ? currentTheme.getAccent() : new Color(129, 199, 132);
-        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, bodyInnerHtml, getThemeBackground(),
-                getThemeText(), accent, fontFamily, fontSize, lineHeight, textBlockWidth, justifyText);
+        Color background = getThemeBackground();
+        Color text = getThemeText();
+        Color heading = UiColors.withContrast(new Color(129, 199, 132), text, 4.5, background);
+        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, bodyInnerHtml, background,
+                text, heading, fontFamily, fontSize, lineHeight, textBlockWidth, justifyText);
+    }
+
+    private void showChapterStatus(String body) {
+        Color text = getThemeText();
+        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, body, getThemeBackground(), text, text,
+                ModernUiFactory.uiFont(Font.PLAIN, 14).getFamily(), 14, 1.4, textBlockWidth, false);
     }
 
     private Color getThemeBackground() {
@@ -929,7 +899,7 @@ public class RanobePanel extends JPanel {
                 value -> { textBlockWidth = value; renderChapterText(); savePreferences(); },
                 value -> { themePresetId = value; renderChapterText(); savePreferences(); },
                 value -> { autoScrollSpeed = value; savePreferences(); });
-        dialog.add(RanobeSettingsView.create(state, actions, dialog::dispose));
+        dialog.add(RanobeSettingsView.create(state, actions, dialog::dispose, currentTheme));
         dialog.pack();
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
@@ -942,13 +912,17 @@ public class RanobePanel extends JPanel {
     public void applyTheme(ThemePalette theme) {
         if (theme == null) return;
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
-        mainContainer.setBackground(theme.getBackground());
-        gridContainer.setBackground(new Color(20, 22, 29));
-        statusLabel.setForeground(theme.getTextSecondary());
-        if (currentContent != null) {
-            renderChapterText();
-        }
+        exploreView.applyTheme(theme);
+        infoCard.applyTheme(theme);
+        chapterBrowser.applyTheme(theme);
+        CatalogToolbar.apply(detailsToolbar, theme);
+        CatalogToolbar.apply(readerToolbar, theme);
+        CatalogToolbar.apply(readerFooter, theme);
+        ModernUiFactory.styleScrollPane(readerScrollPane, theme);
+        updateAuthButtonState(yandexService.account());
+        ModernUiFactory.stylePrimaryButton(textSettingsBtn, theme);
+        updateModeButtonsVisual();
+        CatalogToolbar.styleMode(autoScrollBtn, autoScroll != null && autoScroll.isRunning(), theme);
         revalidate();
         repaint();
     }

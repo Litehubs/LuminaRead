@@ -7,6 +7,7 @@ import com.luminaread.service.LibraryStorageService;
 import com.luminaread.service.OnlineCatalogService;
 import com.luminaread.service.TtsService;
 import com.luminaread.service.YandexAuthService;
+import com.luminaread.util.WrapLayout;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -73,7 +74,7 @@ public class SettingsPanel extends JPanel {
 
         setLayout(new BorderLayout(0, 0));
 
-        mainContainer = new JPanel();
+        mainContainer = new SmoothScrollUtil.ResponsiveListPanel(null);
         mainContainer.setLayout(new BoxLayout(mainContainer, BoxLayout.Y_AXIS));
         mainContainer.setBorder(BorderFactory.createEmptyBorder(18, 24, 28, 24));
 
@@ -81,6 +82,7 @@ public class SettingsPanel extends JPanel {
         themeButtonsGrid.setOpaque(false);
 
         mainScroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(mainContainer));
+        mainScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         mainScroll.setBorder(BorderFactory.createEmptyBorder());
         mainScroll.getVerticalScrollBar().setUnitIncrement(42);
         add(mainScroll, BorderLayout.CENTER);
@@ -95,7 +97,7 @@ public class SettingsPanel extends JPanel {
         ReaderSettings s = storageService.getSettings();
 
         JLabel pageTitle = new JLabel("Настройки и загрузки");
-        pageTitle.setFont(ModernUiFactory.uiFont(Font.BOLD, 19));
+        pageTitle.setFont(ModernUiFactory.uiFont(Font.BOLD, 24));
         pageTitle.setForeground(currentTheme.getTextPrimary());
         pageTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
         mainContainer.add(pageTitle);
@@ -136,7 +138,7 @@ public class SettingsPanel extends JPanel {
         themeSection.add(reduceMotion);
         themeSection.add(Box.createVerticalStrut(12));
 
-        JPanel brightnessRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 4));
+        JPanel brightnessRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 12, 4));
         brightnessRow.setOpaque(false);
         brightnessRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -147,7 +149,8 @@ public class SettingsPanel extends JPanel {
 
         JSlider brightSlider = new JSlider(30, 100, Math.max(30, Math.min(100, currentBrightnessPct)));
         brightSlider.setPreferredSize(new Dimension(220, 26));
-        brightSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(brightSlider, currentTheme);
+        brightValLbl.setLabelFor(brightSlider);
         brightSlider.addChangeListener(e -> {
             int val = brightSlider.getValue();
             brightValLbl.setText("Яркость страницы: " + val + "%");
@@ -181,12 +184,9 @@ public class SettingsPanel extends JPanel {
         typoGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
         typoGrid.setMaximumSize(new Dimension(920, 320));
 
-        JComboBox<String> fontCombo = new JComboBox<>(new String[]{
-                "Georgia", "Palatino", "Times New Roman", "Verdana", "Trebuchet MS", "Tahoma", "Monospaced"
-        });
-        ModernUiFactory.applyReadableComboColors(fontCombo);
+        var fontCombo = new BookFontPicker(s.getFontFamily());
+        ModernUiFactory.styleComboBox(fontCombo, currentTheme);
         fontCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        fontCombo.setSelectedItem(s.getFontFamily());
         fontCombo.addActionListener(e -> {
             s.setFontFamily((String) fontCombo.getSelectedItem());
             saveSettings();
@@ -195,7 +195,8 @@ public class SettingsPanel extends JPanel {
 
         JLabel fontSizeLbl = createSettingLabel("Размер шрифта книги: " + s.getFontSize() + " пт");
         JSlider fontSizeSlider = new JSlider(12, 36, s.getFontSize());
-        fontSizeSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(fontSizeSlider, currentTheme);
+        fontSizeLbl.setLabelFor(fontSizeSlider);
         fontSizeSlider.addChangeListener(e -> {
             s.setFontSize(fontSizeSlider.getValue());
             fontSizeLbl.setText("Размер шрифта книги: " + s.getFontSize() + " пт");
@@ -209,7 +210,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> lineHeightCombo = new JComboBox<>(new String[]{
                 "1.2 — плотный", "1.4 — стандартный", "1.6 — комфортный", "1.8 — свободный", "2.0 — двойной"
         });
-        ModernUiFactory.applyReadableComboColors(lineHeightCombo);
+        ModernUiFactory.styleComboBox(lineHeightCombo, currentTheme);
         lineHeightCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         int lhIndex = (int) Math.round((s.getLineHeight() - 1.2) / 0.2);
         lineHeightCombo.setSelectedIndex(Math.max(0, Math.min(4, lhIndex)));
@@ -222,7 +223,8 @@ public class SettingsPanel extends JPanel {
 
         JLabel paraSpacingLbl = createSettingLabel("Отступ между абзацами: " + s.getParagraphSpacingPx() + " px");
         JSlider paraSpacingSlider = new JSlider(0, 32, s.getParagraphSpacingPx());
-        paraSpacingSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(paraSpacingSlider, currentTheme);
+        paraSpacingLbl.setLabelFor(paraSpacingSlider);
         paraSpacingSlider.addChangeListener(e -> {
             s.setParagraphSpacingPx(paraSpacingSlider.getValue());
             paraSpacingLbl.setText("Отступ между абзацами: " + s.getParagraphSpacingPx() + " px");
@@ -232,7 +234,8 @@ public class SettingsPanel extends JPanel {
 
         JLabel marginLbl = createSettingLabel("Боковые поля страницы: " + s.getHorizontalMarginPx() + " px");
         JSlider marginSlider = new JSlider(20, 180, s.getHorizontalMarginPx());
-        marginSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(marginSlider, currentTheme);
+        marginLbl.setLabelFor(marginSlider);
         marginSlider.addChangeListener(e -> {
             s.setHorizontalMarginPx(marginSlider.getValue());
             marginLbl.setText("Боковые поля страницы: " + s.getHorizontalMarginPx() + " px");
@@ -243,7 +246,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> alignCombo = new JComboBox<>(new String[]{
                 "По левому краю", "По ширине"
         });
-        ModernUiFactory.applyReadableComboColors(alignCombo);
+        ModernUiFactory.styleComboBox(alignCombo, currentTheme);
         alignCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         alignCombo.setSelectedIndex(s.getTextAlignment() == ReaderSettings.TextAlignment.LEFT ? 0 : 1);
         alignCombo.addActionListener(e -> {
@@ -257,7 +260,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> modeCombo = new JComboBox<>(new String[]{
                 "Постранично", "Вертикальная прокрутка"
         });
-        ModernUiFactory.applyReadableComboColors(modeCombo);
+        ModernUiFactory.styleComboBox(modeCombo, currentTheme);
         modeCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         modeCombo.setSelectedIndex(s.getReadingMode() == ReaderSettings.ReadingMode.PAGED ? 0 : 1);
         modeCombo.addActionListener(e -> {
@@ -308,7 +311,8 @@ public class SettingsPanel extends JPanel {
 
         JLabel autoScrollLbl = createSettingLabel("Скорость плавной автопрокрутки: " + s.getAutoScrollSpeed() + " px/с");
         JSlider autoScrollSlider = new JSlider(10, 180, s.getAutoScrollSpeed());
-        autoScrollSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(autoScrollSlider, currentTheme);
+        autoScrollLbl.setLabelFor(autoScrollSlider);
         autoScrollSlider.addChangeListener(e -> {
             s.setAutoScrollSpeed(autoScrollSlider.getValue());
             autoScrollLbl.setText("Скорость плавной автопрокрутки: " + s.getAutoScrollSpeed() + " px/с");
@@ -317,14 +321,15 @@ public class SettingsPanel extends JPanel {
 
         JLabel ttsRateLbl = createSettingLabel("Скорость чтения вслух: " + s.getTtsRateWpm() + " слов/мин");
         JSlider ttsRateSlider = new JSlider(100, 310, s.getTtsRateWpm());
-        ttsRateSlider.setOpaque(false);
+        ModernUiFactory.styleSlider(ttsRateSlider, currentTheme);
+        ttsRateLbl.setLabelFor(ttsRateSlider);
         ttsRateSlider.addChangeListener(e -> {
             s.setTtsRateWpm(ttsRateSlider.getValue());
             ttsRateLbl.setText("Скорость чтения вслух: " + s.getTtsRateWpm() + " слов/мин");
             saveSettings();
         });
 
-        JCheckBox tapZonesCheck = new JCheckBox("Зоны нажатия для перелистывания и режима чтения", s.isTapZonesEnabled());
+        JCheckBox tapZonesCheck = new JCheckBox("Зоны нажатия для перелистывания", s.isTapZonesEnabled());
         tapZonesCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         tapZonesCheck.setForeground(currentTheme.getTextPrimary());
         tapZonesCheck.setOpaque(false);
@@ -333,7 +338,7 @@ public class SettingsPanel extends JPanel {
             saveSettings();
         });
 
-        JCheckBox statusZenCheck = new JCheckBox("Показывать нижнюю строку прогресса и часы в полноэкранном Дзен-режиме", s.isShowStatusBarInReader());
+        JCheckBox statusZenCheck = new JCheckBox("Прогресс и часы в режиме Дзен", s.isShowStatusBarInReader());
         statusZenCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         statusZenCheck.setForeground(currentTheme.getTextPrimary());
         statusZenCheck.setOpaque(false);
@@ -353,7 +358,7 @@ public class SettingsPanel extends JPanel {
         controlSection.add(controlGrid);
         controlSection.add(Box.createVerticalStrut(12));
 
-        JPanel sysButtonsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 4));
+        JPanel sysButtonsRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 4));
         sysButtonsRow.setOpaque(false);
         sysButtonsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -383,7 +388,7 @@ public class SettingsPanel extends JPanel {
         mainContainer.add(Box.createVerticalStrut(16));
         JPanel accountsSection = createSectionCard("Аккаунт Яндекс ID");
 
-        JPanel accountInfoRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 14, 6));
+        JPanel accountInfoRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 14, 6));
         accountInfoRow.setOpaque(false);
         accountInfoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -491,13 +496,12 @@ public class SettingsPanel extends JPanel {
         card.setBackground(currentTheme.getCardBackground());
         card.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(16, 18, 16, 18)
-        ));
+                BorderFactory.createEmptyBorder(16, 18, 16, 18)));
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel header = new JLabel(sectionTitle);
         header.setFont(ModernUiFactory.uiFont(Font.BOLD, 15));
-        header.setForeground(currentTheme.getAccent());
+        header.setForeground(currentTheme.getAccentText());
         header.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         card.add(header);
@@ -514,11 +518,11 @@ public class SettingsPanel extends JPanel {
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
-        setBackground(theme.getBackground());
-        mainContainer.setBackground(theme.getBackground());
-        if (mainScroll != null && mainScroll.getViewport() != null) {
-            mainScroll.getViewport().setBackground(theme.getBackground());
-        }
+        setOpaque(false);
+        mainContainer.setOpaque(false);
+        mainScroll.setOpaque(false);
+        mainScroll.getViewport().setOpaque(false);
+        ModernUiFactory.styleScrollPane(mainScroll, theme);
         buildFullSettingsSections();
         revalidate();
         repaint();
