@@ -3,6 +3,7 @@ package com.luminaread.service;
 import com.luminaread.model.ranobe.RanobeChapter;
 import com.luminaread.model.ranobe.RanobeChapterContent;
 import com.luminaread.model.ranobe.RanobeItem;
+import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.ranobe.RanobeLibClient;
 import com.luminaread.service.ranobe.RanobeStateRepository;
 
@@ -35,6 +36,10 @@ public class RanobeService implements IRanobeService {
 
     public RanobeLibClient getRanobeLibClient() {
         return ranobeLibClient;
+    }
+
+    @Override public CatalogPreferences preferences() {
+        return new CatalogPreferences(stateRepository.getStateFilePath());
     }
 
     public RanobeStateRepository getStateRepository() {

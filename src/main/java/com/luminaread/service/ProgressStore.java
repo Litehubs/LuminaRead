@@ -45,8 +45,8 @@ final class ProgressStore {
         this.dir = dir;
     }
 
-    synchronized void save(Book book) {
-        enqueue(book.getId(), Position.from(book));
+    synchronized void save(String bookId, Position position) {
+        enqueue(bookId, position);
     }
 
     synchronized void remove(String id) {
@@ -145,12 +145,17 @@ final class ProgressStore {
         return id != null && BOOK_ID.matcher(id).matches();
     }
 
-    private record Position(int chapter, int page, int scroll, double percent,
+    record Position(int chapter, int page, int scroll, double percent,
                             boolean finished, long opened, long seconds, int textOffset, int pdfPage, boolean pdfPageView) {
         static Position from(Book book) {
             return new Position(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(), book.getScrollOffset(),
                     book.getProgressPercent(), book.isFinished(), book.getLastOpenedTimestamp(), book.getTotalReadingSeconds(),
                     book.getTextOffset(), book.getPdfPage(), book.isPdfPageView());
+        }
+
+        Position withOpened(long timestamp) {
+            return new Position(chapter, page, scroll, percent, finished, timestamp, seconds,
+                    textOffset, pdfPage, pdfPageView);
         }
 
         void write(DataOutputStream out) throws IOException {
@@ -171,7 +176,7 @@ final class ProgressStore {
             }
         }
 
-        private void validate() throws IOException {
+        void validate() throws IOException {
             if (chapter < 0 || page < 0 || scroll < 0 || opened < 0 || seconds < 0
                     || textOffset < -1 || textOffset == Integer.MAX_VALUE
                     || pdfPage < -1 || pdfPage == Integer.MAX_VALUE || pdfPageView && pdfPage < 0

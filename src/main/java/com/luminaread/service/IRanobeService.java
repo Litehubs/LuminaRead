@@ -4,6 +4,7 @@ import com.luminaread.model.ranobe.RanobeChapter;
 import com.luminaread.model.ranobe.RanobeChapterContent;
 import com.luminaread.model.ranobe.RanobeItem;
 import com.luminaread.model.ranobe.RanobeItemFactory;
+import com.luminaread.service.catalog.CatalogPreferences;
 
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,8 @@ public interface IRanobeService {
     List<? extends RanobeChapter> fetchChapters(String slugUrl);
 
     RanobeChapterContent fetchChapterContent(RanobeChapter chapter, String slugUrl) throws Exception;
+
+    CatalogPreferences preferences();
 
     void saveRanobeState(Map<String, ? extends RanobeItem> favorites,
                          Map<String, ? extends RanobeItem> history,

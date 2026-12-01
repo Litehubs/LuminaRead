@@ -33,9 +33,11 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -87,6 +89,7 @@ public class LibraryStorageService {
     private final BookCopies copies;
     private final SettingsJsonRepository settingsJsonRepository = new SettingsJsonRepository();
     private final ProgressStore progress;
+    private final Map<String, ProgressStore.Position> checkpoints = new HashMap<>();
     private final Set<String> bookIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private PersistentState state;
     private IOException restoreFailure;
@@ -134,8 +137,12 @@ public class LibraryStorageService {
 
     private record ParsedBook(BookFile file, String format, BookContent content) {
         static ParsedBook read(BookFile source) throws Exception {
+            return read(source, null);
+        }
+
+        static ParsedBook read(BookFile source, String savedFormat) throws Exception {
             File file = source.path().toFile();
-            var parsed = BookParserRegistry.getInstance().read(file);
+            var parsed = BookParserRegistry.getInstance().read(file, savedFormat);
             return new ParsedBook(source, parsed.format(), parsed.content());
         }
 
@@ -244,10 +251,32 @@ public class LibraryStorageService {
     }
 
     synchronized LibraryBackup.Snapshot snapshot(Path catalog) throws IOException {
-        LibraryBackup.validate(state);
-        writeState(catalog, state);
-        var books = state.books.stream().map(book -> new LibraryBackup.Source(book.getId(), book.getFilePath())).toList();
-        return new LibraryBackup.Snapshot(books, state.bookmarks.size(), state.highlights.size());
+        PersistentState captured = copyCatalog();
+        LibraryBackup.validate(captured);
+        writeState(catalog, captured);
+        var books = captured.books.stream().map(book -> new LibraryBackup.Source(book.getId(), book.getFilePath())).toList();
+        return new LibraryBackup.Snapshot(books, captured.bookmarks.size(), captured.highlights.size());
+    }
+
+    private PersistentState copyCatalog() {
+        var copy = new PersistentState();
+        Map<String, ProgressStore.Position> positions;
+        synchronized (progress) {
+            positions = Map.copyOf(checkpoints);
+        }
+        for (Book live : state.books) {
+            Book book = live.copyMetadata();
+            var position = positions.get(book.getId());
+            if (position != null) position.apply(book);
+            copy.books.add(book);
+        }
+        copy.collections.addAll(state.collections);
+        copy.bookmarks.addAll(state.bookmarks);
+        copy.highlights.addAll(state.highlights);
+        copy.settings = state.settings;
+        copy.settingsEmbeddedAuthoritative = state.settingsEmbeddedAuthoritative;
+        copy.progressGeneration = state.progressGeneration;
+        return copy;
     }
 
     synchronized void stageRestore(PersistentState restored) throws IOException {
@@ -307,15 +336,38 @@ public class LibraryStorageService {
 
     private void restoreProgress() {
         bookIds.clear();
+        checkpoints.clear();
         for (Book book : state.books) {
             bookIds.add(book.getId());
             progress.restore(book);
+            checkpoints.put(book.getId(), ProgressStore.Position.from(book));
         }
     }
 
     public void saveProgress(Book book) {
+        var position = ProgressStore.Position.from(book);
         synchronized (progress) {
-            if (bookIds.contains(book.getId())) progress.save(book);
+            if (!bookIds.contains(book.getId())) return;
+            try {
+                position.validate();
+                checkpoints.put(book.getId(), position);
+            } catch (IOException ignored) {
+                // ProgressStore reports the failed checkpoint. Keep the last valid catalog position.
+            }
+            progress.save(book.getId(), position);
+        }
+    }
+
+    public void markOpened(Book book) {
+        synchronized (progress) {
+            String id = book.getId();
+            if (!bookIds.contains(id)) return;
+            long opened = System.currentTimeMillis();
+            book.setLastOpenedTimestamp(opened);
+            var previous = checkpoints.get(id);
+            var position = previous == null ? ProgressStore.Position.from(book) : previous.withOpened(opened);
+            checkpoints.put(id, position);
+            progress.save(id, position);
         }
     }
 
@@ -332,7 +384,7 @@ public class LibraryStorageService {
         boolean saved = false;
         state.settingsEmbeddedAuthoritative = true;
         try {
-            writeState(stateFile, state);
+            writeState(stateFile, copyCatalog());
             saved = true;
         } catch (IOException ex) {
             throw new UncheckedIOException("Не удалось сохранить библиотеку: " + stateFile, ex);
@@ -372,6 +424,11 @@ public class LibraryStorageService {
 
     public List<Book> getAllBooks() {
         return new ArrayList<>(shelf.books());
+    }
+
+    public Book findBook(String id) {
+        return id == null ? null : shelf.books().stream().filter(book -> id.equals(book.getId()))
+                .findFirst().orElse(null);
     }
 
     public List<Book> getFilteredBooks(String shelfFilter, String searchQuery, String sortMode) {
@@ -529,12 +586,13 @@ public class LibraryStorageService {
         String absPath = targetFile.getAbsolutePath();
         BookContent parsed = document.content();
         String format = document.format();
+        String fingerprint = parsed.getChapters().isEmpty() ? null : BookFingerprint.read(document.file().path());
         synchronized (this) {
             document.checkSource();
             for (Book existing : state.books) {
                 if (existing.getFilePath().equals(absPath)) {
                     ensureNonEmptyChapters(existing, targetFile, parsed);
-                    updateMetadata(existing, format, parsed, true);
+                    updateMetadata(existing, format, parsed, true, fingerprint);
                     cacheBook(existing, document);
                     return existing;
                 }
@@ -544,6 +602,7 @@ public class LibraryStorageService {
             ensureNonEmptyChapters(book, targetFile, parsed);
             Metadata.from(parsed, format).apply(book);
             book.setCoverImage(parsed.getCoverImage());
+            book.setContentFingerprint(fingerprint);
 
             changeList(state.books, () -> state.books.add(0, book));
             bookIds.add(book.getId());
@@ -554,25 +613,38 @@ public class LibraryStorageService {
 
     /** Reconnects the existing library entry to a moved copy of the same edition. */
     public void relocateBook(Book book, Path replacement) throws Exception {
+        relocateBook(book, replacement, false);
+    }
+
+    public void relocateBook(Book book, Path replacement, boolean legacyConfirmed) throws Exception {
         String previousPath = book.getFilePath();
         String format = book.getFormat();
+        String previousFingerprint = book.getContentFingerprint();
+        if (previousFingerprint == null && !legacyConfirmed) {
+            throw new IOException("Подтвердите, что выбранная книга соответствует записи старой библиотеки.");
+        }
         Path previous = Path.of(previousPath);
         requireMissingFile(previous);
         Path target = replacement.toRealPath();
         BookFile file = BookFile.read(target);
         if (file.size() == 0) throw new IOException("Выбранный файл пуст.");
 
-        ParsedBook parsed = ParsedBook.read(file);
+        ParsedBook parsed = ParsedBook.read(file, format);
         if (!format.equalsIgnoreCase(parsed.format())) {
             throw new IOException("Ожидался файл в формате " + format + ", выбран " + parsed.format() + ".");
         }
         if (parsed.content().getChapters().isEmpty()) {
             throw new IOException("В выбранном файле не удалось прочитать содержимое книги.");
         }
+        String fingerprint = BookFingerprint.read(target);
+        if (previousFingerprint != null && !previousFingerprint.equals(fingerprint)) {
+            throw new IOException("Содержимое выбранного файла отличается. Выберите исходный файл книги.");
+        }
 
         synchronized (this) {
             if (!state.books.contains(book) || !previousPath.equals(book.getFilePath())
-                    || !format.equals(book.getFormat())) {
+                    || !format.equals(book.getFormat())
+                    || !java.util.Objects.equals(previousFingerprint, book.getContentFingerprint())) {
                 throw new IOException("Запись книги изменилась. Откройте её снова.");
             }
             requireMissingFile(previous);
@@ -583,10 +655,12 @@ public class LibraryStorageService {
             }
             parsed.checkSource();
             book.setFilePath(target.toString());
+            book.setContentFingerprint(fingerprint);
             try {
                 saveState();
             } catch (UncheckedIOException | SecurityException ex) {
                 book.setFilePath(previousPath);
+                book.setContentFingerprint(previousFingerprint);
                 throw ex;
             }
             cacheBook(book, parsed);
@@ -624,7 +698,7 @@ public class LibraryStorageService {
         if (cached != null && cached.file().equals(file)
                 && (book.getTotalWords() > 0 || cached.content().getPdfPageCount() > 0)) return cached.content();
 
-        ParsedBook parsed = ParsedBook.read(file);
+        ParsedBook parsed = ParsedBook.read(file, book.getFormat());
         ensureNonEmptyChapters(book, file.path().toFile(), parsed.content());
 
         synchronized (this) {
@@ -639,18 +713,26 @@ public class LibraryStorageService {
     }
 
     private void updateMetadata(Book book, String format, BookContent parsed, boolean replaceCover) {
+        updateMetadata(book, format, parsed, replaceCover, book.getContentFingerprint());
+    }
+
+    private void updateMetadata(Book book, String format, BookContent parsed, boolean replaceCover, String fingerprint) {
         Metadata old = Metadata.from(book);
         Metadata next = Metadata.from(parsed, format);
         byte[] oldCover = book.getCoverImage();
         byte[] cover = replaceCover || oldCover == null ? parsed.getCoverImage() : oldCover;
-        if (old.equals(next) && java.util.Arrays.equals(cover, oldCover)) return;
+        String oldFingerprint = book.getContentFingerprint();
+        if (old.equals(next) && java.util.Arrays.equals(cover, oldCover)
+                && java.util.Objects.equals(fingerprint, oldFingerprint)) return;
         next.apply(book);
         book.setCoverImage(cover);
+        book.setContentFingerprint(fingerprint);
         try {
             saveState();
         } catch (UncheckedIOException | SecurityException ex) {
             old.apply(book);
             book.setCoverImage(oldCover);
+            book.setContentFingerprint(oldFingerprint);
             throw ex;
         }
     }
@@ -720,6 +802,7 @@ public class LibraryStorageService {
         }
         synchronized (progress) {
             bookIds.remove(book.getId());
+            checkpoints.remove(book.getId());
             progress.remove(book.getId());
         }
         parsedBookCache.remove(book.getId());
@@ -734,6 +817,7 @@ public class LibraryStorageService {
 
     public synchronized void addBookmark(Bookmark bookmark) {
         if (bookmark != null) {
+            requireBook(bookmark.getBookId());
             changeList(state.bookmarks, () -> state.bookmarks.add(0, bookmark));
         }
     }
@@ -782,8 +866,13 @@ public class LibraryStorageService {
 
     public synchronized void addHighlight(Highlight highlight) {
         if (highlight != null) {
+            requireBook(highlight.getBookId());
             changeList(state.highlights, () -> state.highlights.add(0, highlight));
         }
+    }
+
+    private void requireBook(String id) {
+        if (id == null || !bookIds.contains(id)) throw new IllegalStateException("Книга удалена из библиотеки.");
     }
 
     public synchronized void removeHighlight(String highlightId) {

@@ -139,8 +139,7 @@ public class ParserAndServiceRefactorTest {
         };
 
         File mockMobi = new File("great_novel.mobi");
-        // Before registration, format detection returns default TXT
-        require("TXT".equals(registry.detectFormatLabel(mockMobi)), "Unregistered format should default to TXT");
+        require("UNKNOWN".equals(registry.detectFormatLabel(mockMobi)), "Unregistered format should remain unknown");
 
         registry.registerParser(customMobiParser);
 
@@ -155,7 +154,7 @@ public class ParserAndServiceRefactorTest {
 
         // Unregister
         require(registry.unregisterParser(customMobiParser), "Unregister should succeed");
-        require("TXT".equals(registry.detectFormatLabel(mockMobi)), "After unregistration, format detection should revert to TXT");
+        require("UNKNOWN".equals(registry.detectFormatLabel(mockMobi)), "After unregistration, format should be unknown");
     }
 
     private static void testBookParserFactoryBackwardCompatibility() throws Exception {

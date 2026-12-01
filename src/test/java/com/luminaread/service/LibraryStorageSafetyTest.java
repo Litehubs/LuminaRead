@@ -232,13 +232,14 @@ class LibraryStorageSafetyTest {
     @Test void showsAnnotationsAsTextAndFallsBackForInvalidLegacyColor() throws Exception {
         var storage = new LibraryStorageService(home);
         String markup = "<img src='file:/no-such-image.png'>";
-        var highlight = new com.luminaread.model.Highlight("book", markup, 0, markup, markup, markup, "#abc");
+        var source = storage.importBookFile(Files.writeString(home.resolve("notes.txt"), "A book with notes.").toFile(), false);
+        var highlight = new com.luminaread.model.Highlight(source.getId(), markup, 0, markup, markup, markup, "#abc");
         assertEquals("#aabbcc", highlight.getColorHex());
         var legacyColor = highlight.getClass().getDeclaredField("colorHex");
         legacyColor.setAccessible(true);
         legacyColor.set(highlight, "invalid legacy color");
         storage.addHighlight(highlight);
-        storage.addBookmark(new com.luminaread.model.Bookmark("book", markup, 0, markup, 0, 0, markup, ""));
+        storage.addBookmark(new com.luminaread.model.Bookmark(source.getId(), markup, 0, markup, 0, 0, markup, ""));
 
         javax.swing.SwingUtilities.invokeAndWait(() -> {
             var panel = new com.luminaread.ui.StatsAndNotesPanel(storage, (book, chapter) -> {});

@@ -8,6 +8,7 @@ import com.luminaread.parser.PaginationEngine;
 import com.luminaread.service.IRanobeService;
 import com.luminaread.service.MediaCacheService;
 import com.luminaread.service.YandexAuthService;
+import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.util.WrapLayout;
 import com.luminaread.service.ranobe.RanobeCoverLoader;
@@ -22,6 +23,7 @@ import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -107,6 +109,7 @@ public class RanobePanel extends JPanel {
 
     private AutoScrollController autoScroll;
     private boolean searchStarted;
+    private final CatalogPreferenceWriter preferenceWriter;
     private ThemePalette currentTheme = ThemePalette.byId(null);
     private final CatalogExploreView exploreView;
     private JPanel detailsToolbar;
@@ -129,7 +132,10 @@ public class RanobePanel extends JPanel {
         setOpaque(false);
         mainContainer.setOpaque(false);
 
-        loadPreferences();
+        var preferences = ranobeService.preferences();
+        loadPreferences(preferences);
+        preferenceWriter = new CatalogPreferenceWriter(preferences,
+                error -> UiPersistenceErrors.show(this, "Не удалось сохранить настройки чтения ранобэ.", error));
 
         exploreView = buildExploreView();
         mainContainer.addCard("EXPLORE", exploreView);
@@ -178,11 +184,17 @@ public class RanobePanel extends JPanel {
         detailRequests.invalidate();
         loadToken.incrementAndGet();
         workers.close();
+        preferenceWriter.close();
         if (autoScroll != null) autoScroll.stop();
     }
 
-    private void loadPreferences() {
+    CompletableFuture<Void> flushPreferences() {
+        return preferenceWriter.flush();
+    }
+
+    private void loadPreferences(CatalogPreferences preferences) {
         ranobeService.loadRanobeState(favoriteRanobe, historyRanobe, lastReadChapterMap, readerPrefs, RanobeItem::new);
+        preferences.load(readerPrefs);
         readingMode = ReaderPreferenceValues.integer(readerPrefs, "readingMode", readingMode, MODE_SCROLL, MODE_PAGED);
         fontFamily = readerPrefs.getOrDefault("fontFamily", fontFamily);
         fontSize = ReaderPreferenceValues.integer(readerPrefs, "fontSize", fontSize, 12, 36);
@@ -195,15 +207,19 @@ public class RanobePanel extends JPanel {
     }
 
     private void savePreferences() {
-        readerPrefs.put("readingMode", String.valueOf(readingMode));
-        readerPrefs.put("fontFamily", fontFamily);
-        readerPrefs.put("fontSize", String.valueOf(fontSize));
-        readerPrefs.put("lineHeight", String.valueOf(lineHeight));
-        readerPrefs.put("textBlockWidth", String.valueOf(textBlockWidth));
-        readerPrefs.put("justifyText", String.valueOf(justifyText));
-        readerPrefs.put("themePresetId", themePresetId);
-        readerPrefs.put("dimmerPercent", String.valueOf((int) Math.round(dimmerOpacity * 100)));
-        readerPrefs.put("autoScrollSpeed", String.valueOf(autoScrollSpeed));
+        preferenceWriter.submit(Map.of(
+                "readingMode", String.valueOf(readingMode),
+                "fontFamily", fontFamily,
+                "fontSize", String.valueOf(fontSize),
+                "lineHeight", String.valueOf(lineHeight),
+                "textBlockWidth", String.valueOf(textBlockWidth),
+                "justifyText", String.valueOf(justifyText),
+                "themePresetId", themePresetId,
+                "dimmerPercent", String.valueOf((int) Math.round(dimmerOpacity * 100)),
+                "autoScrollSpeed", String.valueOf(autoScrollSpeed)));
+    }
+
+    private void saveListState() {
         try {
             persistListState();
         } catch (java.io.UncheckedIOException | SecurityException ex) {
@@ -252,7 +268,7 @@ public class RanobePanel extends JPanel {
         return favoriteRanobe.values().stream().map(item -> {
             ChapterProgress saved = ChapterProgress.read(item.id, lastReadChapterMap, readerPrefs);
             ChapterUpdates.Progress progress = saved == null ? null : saved.updatePosition();
-            return new ChapterUpdates.Title(item.getDisplayTitle(),
+            return new ChapterUpdates.Title(item.getDisplayTitle(), "RanobeLib",
                     () -> ChapterUpdates.ranobe(ranobeService.fetchChapters(item.id), progress));
         }).toList();
     }
@@ -349,7 +365,7 @@ public class RanobePanel extends JPanel {
                 favoriteRanobe.put(currentRanobe.id, currentRanobe);
                 favToggleBtn.setText("★ В избранном ранобэ");
             }
-            savePreferences();
+            saveListState();
         });
 
         detailsToolbar.add(backBtn, BorderLayout.WEST);
@@ -413,7 +429,7 @@ public class RanobePanel extends JPanel {
         loadToken.incrementAndGet();
         this.currentRanobe = item;
         historyRanobe.put(item.id, item);
-        savePreferences();
+        saveListState();
 
         detailTitle.setText(item.getDisplayTitle());
         detailBadges.setText("RanobeLib   |   Рейтинг: " + item.rating + "   |   Статус: " + item.status);
@@ -760,7 +776,7 @@ public class RanobePanel extends JPanel {
                 historyRanobe.put(requestedTitleId, currentRanobe);
                 ChapterProgress.remember(requestedTitleId, requestedChapter.id, requestedChapter.number,
                         lastReadChapterMap, readerPrefs);
-                savePreferences();
+                saveListState();
             }
             readerTitleLabel.setText(requestedChapter.toString());
             renderChapterText();

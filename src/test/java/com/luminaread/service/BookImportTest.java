@@ -4,10 +4,15 @@ import com.luminaread.model.BookContent;
 import com.luminaread.model.Chapter;
 import com.luminaread.parser.BookParser;
 import com.luminaread.parser.BookParserRegistry;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -75,6 +80,69 @@ class BookImportTest {
             assertEquals(folder, Path.of(book.getFilePath()).getParent());
             assertFalse(library.loadBookContent(book).getChapters().isEmpty());
         }
+    }
+
+    @Test void renamedDocumentAndTextWithoutAnExtensionArePickedUpByFolderImport() throws Exception {
+        Path folder = Files.createDirectory(home.resolve("source"));
+        Path renamed = Files.writeString(folder.resolve("chapter.data"),
+                "<html><head><title>History</title></head><body><p>Chapter text.</p></body></html>");
+        Path pdf = folder.resolve("appendix.data");
+        try (var document = new PDDocument()) {
+            document.addPage(new PDPage());
+            document.save(pdf.toFile());
+        }
+        Path bare = Files.writeString(folder.resolve("journal"), "A separate book.");
+        Path utf16 = Files.writeString(folder.resolve("дневник"), "Сегодня я читаю книгу.", StandardCharsets.UTF_16);
+        Path image = folder.resolve("image.png");
+        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", image.toFile()));
+
+        assertTrue(BookImport.supports(renamed.toFile()));
+        assertTrue(BookImport.supports(pdf.toFile()));
+        assertTrue(BookImport.supports(bare.toFile()));
+        assertTrue(BookImport.supports(utf16.toFile()));
+        assertFalse(BookImport.supports(image.toFile()));
+        var result = new BookImport(new LibraryStorageService(home))
+                .fromFolder(folder, () -> false, ignored -> {});
+        assertTrue(result.failures().isEmpty());
+        assertEquals(4, result.total());
+        assertEquals(List.of("HTML", "PDF", "TXT", "TXT"), result.books().stream().map(book -> book.getFormat()).sorted().toList());
+    }
+
+    @Test void directImportRejectsNonTextFilesEvenWhenTheyHaveATextExtension() throws Exception {
+        Path image = home.resolve("picture.txt");
+        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", image.toFile()));
+        Path binary = home.resolve("input");
+        Files.write(binary, new byte[]{0, 3, 5, 6, 0, 12, 31, 0});
+        var library = new LibraryStorageService(home);
+
+        for (Path invalid : List.of(image, binary)) {
+            assertFalse(BookImport.supports(invalid.toFile()));
+            assertThrows(IOException.class, () -> library.importBookFile(invalid.toFile(), true));
+            assertFalse(Files.exists(library.getBooksDir().resolve(invalid.getFileName())));
+        }
+        assertTrue(library.getAllBooks().isEmpty());
+    }
+
+    @Test void readsExistingTextEntriesWithLegacyFileExtensions() throws Exception {
+        var original = new LibraryStorageService(home);
+        Path text = Files.writeString(home.resolve("journal.txt"), "An old chapter.");
+        var book = original.importBookFile(text.toFile(), false);
+        Path previous = Files.move(text, home.resolve("journal.log"));
+        book.setFilePath(previous.toString());
+        book.setContentFingerprint(null);
+        original.saveState();
+
+        var restarted = new LibraryStorageService(home);
+        var restored = restarted.getAllBooks().get(0);
+        assertEquals("TXT", restored.getFormat());
+        assertTrue(restarted.loadBookContent(restored).getChapters().get(0).getPlainText().contains("An old chapter."));
+
+        Path moved = Files.move(previous, home.resolve("moved.text"));
+        restarted.relocateBook(restored, moved, true);
+        assertEquals(moved.toRealPath(), Path.of(restored.getFilePath()));
+
+        assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", moved.toFile()));
+        assertThrows(IOException.class, () -> new LibraryStorageService(home).loadBookContent(restored));
     }
 
     @Test void stopDuringFolderScanPreventsFurtherTraversalAndWrites() throws Exception {

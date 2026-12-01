@@ -40,11 +40,7 @@ public final class BookImport {
     }
 
     public static boolean supports(File file) {
-        String name = file.getName();
-        int dot = name.lastIndexOf('.');
-        if (dot == 0) return false;
-        return (dot > 0 && name.substring(dot + 1).equalsIgnoreCase("zip"))
-                || BookParserRegistry.getInstance().findParser(file, null).isPresent();
+        return file != null && !file.getName().startsWith(".") && BookParserRegistry.getInstance().supports(file);
     }
 
     public Result fromFolder(Path folder, BooleanSupplier stop, Consumer<Progress> progress)

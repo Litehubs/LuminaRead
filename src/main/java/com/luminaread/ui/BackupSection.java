@@ -15,7 +15,7 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
-import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.Component;
 import java.awt.FlowLayout;
@@ -24,8 +24,12 @@ import java.io.File;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Locale;
-import java.util.concurrent.Callable;
+import java.io.InterruptedIOException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
 final class BackupSection extends JPanel {
     private final LibraryStorageService library;
@@ -33,8 +37,11 @@ final class BackupSection extends JPanel {
     private final JCheckBox includeBooks = new JCheckBox("Включить файлы книг");
     private final JButton export = new JButton("Создать копию");
     private final JButton restore = new JButton("Восстановить из архива");
+    private final JButton cancel = new JButton("Отменить");
     private final JLabel title = new JLabel("Резервная копия библиотеки");
     private final JLabel status = new JLabel("Сохраняет библиотеку, прогресс, закладки, цитаты и настройки.");
+    private BackupTask<?> active;
+    private boolean closed;
 
     BackupSection(LibraryStorageService library) {
         this.library = library;
@@ -53,6 +60,9 @@ final class BackupSection extends JPanel {
         actions.add(includeBooks);
         actions.add(export);
         actions.add(restore);
+        actions.add(cancel);
+        cancel.setVisible(false);
+        cancel.addActionListener(event -> stop());
         status.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         add(title);
@@ -70,6 +80,7 @@ final class BackupSection extends JPanel {
         includeBooks.setForeground(theme.getTextPrimary());
         ModernUiFactory.stylePrimaryButton(export, theme);
         ModernUiFactory.styleFlatButton(restore, theme);
+        ModernUiFactory.styleFlatButton(cancel, theme);
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(theme.getBorder(), 1, true),
                 BorderFactory.createEmptyBorder(16, 18, 16, 18)));
@@ -83,7 +94,10 @@ final class BackupSection extends JPanel {
         Path target = selected.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")
                 ? selected : selected.resolveSibling(selected.getFileName() + ".zip");
         boolean files = includeBooks.isSelected();
-        run("Создаю резервную копию…", () -> backup.exportTo(target, files), summary -> {
+        run("Создаю резервную копию…", (cancelled, progress) -> {
+            library.awaitWrites();
+            return backup.exportTo(target, files, cancelled, progress);
+        }, summary -> {
             String message = "Копия сохранена. Книг в каталоге: " + summary.books();
             if (files) message += ". Файлов в архиве: " + summary.files();
             status.setText(message + ".");
@@ -94,7 +108,7 @@ final class BackupSection extends JPanel {
         var chooser = chooser("Выберите резервную копию LuminaRead");
         if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
         Path source = chooser.getSelectedFile().toPath();
-        run("Проверяю архив…", () -> backup.inspect(source), preview -> confirm(source, preview));
+        run("Проверяю архив…", (cancelled, progress) -> backup.inspect(source, cancelled), preview -> confirm(source, preview));
     }
 
     private void confirm(Path source, LibraryBackup.Preview preview) {
@@ -115,8 +129,8 @@ final class BackupSection extends JPanel {
         int answer = JOptionPane.showOptionDialog(this, message, "Восстановление библиотеки",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, choices, choices[1]);
         if (answer != 0) return;
-        run("Подготавливаю восстановление…", () -> {
-            backup.stageRestore(source, preview);
+        run("Подготавливаю восстановление…", (cancelled, progress) -> {
+            backup.stageRestore(source, preview, cancelled);
             return null;
         }, unused -> status.setText("Копия готова. Перезапустите LuminaRead, чтобы восстановить библиотеку."));
     }
@@ -128,35 +142,89 @@ final class BackupSection extends JPanel {
         return chooser;
     }
 
-    private <T> void run(String writing, Callable<T> operation, Consumer<T> success) {
+    CompletableFuture<Void> stop() {
+        if (active == null) return CompletableFuture.completedFuture(null);
+        active.cancelRequested = true;
+        cancel.setEnabled(false);
+        status.setText("Отменяю операцию…");
+        return active.finished;
+    }
+
+    void disposeResources() {
+        closed = true;
+        stop();
+    }
+
+    private <T> void run(String writing, Operation<T> operation, Consumer<T> success) {
+        if (active != null || closed) return;
         setBusy(true);
         status.setText(writing);
-        library.writeAsync(() -> {
-            try {
-                T result = operation.call();
-                SwingUtilities.invokeLater(() -> {
-                    setBusy(false);
-                    success.accept(result);
-                });
-            } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> {
-                    setBusy(false);
-                    status.setText("Операцию не удалось завершить.");
-                    if (!isShowing()) return;
-                    var details = new JTextArea(ex.getMessage(), 4, 42);
-                    details.setLineWrap(true);
-                    details.setWrapStyleWord(true);
-                    details.setEditable(false);
-                    JOptionPane.showMessageDialog(this, new JScrollPane(details),
-                            "Ошибка резервного копирования", JOptionPane.ERROR_MESSAGE);
-                });
+        active = new BackupTask<>(writing, operation, success);
+        active.execute();
+    }
+
+    @FunctionalInterface
+    private interface Operation<T> {
+        T run(BooleanSupplier cancelled, IntConsumer progress) throws Exception;
+    }
+
+    private final class BackupTask<T> extends SwingWorker<T, Integer> {
+        private final String message;
+        private final Operation<T> operation;
+        private final Consumer<T> success;
+        private final CompletableFuture<Void> finished = new CompletableFuture<>();
+        private volatile boolean cancelRequested;
+
+        private BackupTask(String message, Operation<T> operation, Consumer<T> success) {
+            this.message = message;
+            this.operation = operation;
+            this.success = success;
+        }
+
+        @Override protected T doInBackground() throws Exception {
+            return operation.run(() -> cancelRequested, percent -> publish(percent));
+        }
+
+        @Override protected void process(java.util.List<Integer> updates) {
+            if (!cancelRequested && !closed && active == this) {
+                status.setText(message + " " + updates.get(updates.size() - 1) + "%");
             }
-        });
+        }
+
+        @Override protected void done() {
+            active = null;
+            finished.complete(null);
+            if (closed) return;
+            setBusy(false);
+            try {
+                T result = get();
+                if (!cancelRequested) success.accept(result);
+                else status.setText("Операция завершена.");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                status.setText("Операция прервана.");
+            } catch (ExecutionException ex) {
+                if (ex.getCause() instanceof InterruptedIOException && cancelRequested) {
+                    status.setText("Операция отменена.");
+                    return;
+                }
+                status.setText("Операцию не удалось завершить.");
+                if (!isShowing() || cancelRequested) return;
+                var details = new JTextArea(ex.getCause().getMessage(), 4, 42);
+                details.setLineWrap(true);
+                details.setWrapStyleWord(true);
+                details.setEditable(false);
+                JOptionPane.showMessageDialog(BackupSection.this, new JScrollPane(details),
+                        "Ошибка резервного копирования", JOptionPane.ERROR_MESSAGE);
+            }
+        }
     }
 
     private void setBusy(boolean busy) {
         export.setEnabled(!busy);
         restore.setEnabled(!busy);
         includeBooks.setEnabled(!busy);
+        cancel.setEnabled(busy);
+        cancel.setVisible(busy);
     }
 }

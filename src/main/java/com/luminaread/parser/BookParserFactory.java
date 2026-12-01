@@ -17,7 +17,7 @@ public final class BookParserFactory {
      * Delegates to {@link BookParserRegistry#detectFormatLabel(File)}.
      *
      * @param file the book file to check
-     * @return format label string (e.g. "PDF", "EPUB", "FB2", "FB2.ZIP", "CBZ", "HTML", "MD", "RTF", "TXT")
+     * @return recognized format label or "UNKNOWN"
      */
     public static String detectFormatLabel(File file) {
         return BookParserRegistry.getInstance().detectFormatLabel(file);

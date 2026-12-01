@@ -191,12 +191,18 @@ public class MainWindow extends JFrame {
                 if (!isEnabled() || libraryPanel.focusImport()) return;
                 workspace.cancelTransition();
                 readerPanel.pauseForClose();
+                var backupStopped = settingsPanel.stopBackup();
+                var mangaPreferences = mangaPanel.flushPreferences();
+                var ranobePreferences = ranobePanel.flushPreferences();
                 setEnabled(false);
                 new javax.swing.SwingWorker<Void, Void>() {
                     @Override protected Void doInBackground() throws InterruptedException, java.util.concurrent.ExecutionException {
                         storageService.awaitWrites();
                         storageService.flushProgress();
                         storageService.saveState();
+                        backupStopped.get();
+                        mangaPreferences.get();
+                        ranobePreferences.get();
                         return null;
                     }
 
@@ -346,14 +352,11 @@ public class MainWindow extends JFrame {
     }
 
     private void openSavedPosition(String bookId, ReadingPosition position) {
-        for (Book book : storageService.getAllBooks()) {
-            if (book.getId().equals(bookId)) {
-                lastOpenedBook = book.getId();
-                readerPanel.openBook(book, position);
-                switchView(VIEW_READER);
-                return;
-            }
-        }
+        Book book = storageService.findBook(bookId);
+        if (book == null) return;
+        lastOpenedBook = book.getId();
+        readerPanel.openBook(book, position);
+        switchView(VIEW_READER);
     }
 
     public void importBookFromSystem(File file) {

@@ -28,7 +28,7 @@ public class DownloadTask {
     private volatile Status status;
     private volatile String errorMessage;
     private volatile File savedFile;
-    private volatile Book importedBook;
+    private volatile String importedBookId;
 
     public DownloadTask(String title, String format, String url) {
         this(title, format, url, false);
@@ -89,8 +89,8 @@ public class DownloadTask {
     public File getSavedFile() { return savedFile; }
     public void setSavedFile(File savedFile) { this.savedFile = savedFile; }
 
-    public Book getImportedBook() { return importedBook; }
-    public void setImportedBook(Book importedBook) { this.importedBook = importedBook; }
+    public String getImportedBookId() { return importedBookId; }
+    public void setImportedBookId(String bookId) { importedBookId = bookId; }
 
     public String getFormattedProgressDetails() {
         String downloadedStr = formatBytes(bytesDownloaded);
@@ -98,8 +98,7 @@ public class DownloadTask {
         if (status == Status.IMPORTING) {
             return "Файл скачан · Импорт в библиотеку";
         } else if (status == Status.COMPLETED) {
-            return String.format("100%%  •  Скачано: %s%s", downloadedStr,
-                    importedBook != null ? "  •  Готово к чтению" : "");
+            return String.format("100%%  •  Скачано: %s", downloadedStr);
         } else if (status == Status.FAILED) {
             return "Ошибка: " + (errorMessage != null ? errorMessage : "не удалось скачать файл");
         }

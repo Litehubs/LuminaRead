@@ -444,6 +444,11 @@ public class SettingsPanel extends JPanel {
     void disposeResources() {
         yandex.removeListener(authListener);
         downloads.disposeResources();
+        backups.disposeResources();
+    }
+
+    java.util.concurrent.CompletableFuture<Void> stopBackup() {
+        return backups.stop();
     }
 
     private void clearImageCache() {

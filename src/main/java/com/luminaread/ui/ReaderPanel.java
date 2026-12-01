@@ -55,6 +55,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseMotionAdapter;
+import java.awt.event.MouseWheelEvent;
 import java.nio.file.Path;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
@@ -62,7 +63,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import java.util.regex.Pattern;
 
 public class ReaderPanel extends JPanel {
     private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm");
@@ -88,6 +88,7 @@ public class ReaderPanel extends JPanel {
     private boolean disposed;
     private final Timer restoreScrollTimer;
     private ReaderAnchors anchors;
+    private long navigationVersion;
     private final LatestSwingRequest<ReaderAnchors> anchorIndex = new LatestSwingRequest<>();
     private final List<Object> quoteMarkers = new java.util.ArrayList<>();
     private int pendingTextOffset = -1;
@@ -100,7 +101,6 @@ public class ReaderPanel extends JPanel {
     private int currentPageIndex = 0;
     private final LatestSwingRequest<ReaderTextSearch.Match> searchRequest = new LatestSwingRequest<>();
     private ReaderTextSearch.Match searchMatch;
-    private Pattern searchPattern;
     private Object searchHighlight;
     private String readerNotice;
 
@@ -329,7 +329,12 @@ public class ReaderPanel extends JPanel {
             }
         });
 
-        editorScrollPane = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(bookEditorPane));
+        editorScrollPane = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(bookEditorPane) {
+            @Override protected void processMouseWheelEvent(MouseWheelEvent event) {
+                if (!event.isShiftDown() && event.getPreciseWheelRotation() != 0) cancelScrollRestore();
+                super.processMouseWheelEvent(event);
+            }
+        });
         editorScrollPane.setBorder(BorderFactory.createEmptyBorder());
         SmoothScrollUtil.onWheelBoundary(editorScrollPane, this::scrollToAdjacentChapter);
 
@@ -339,13 +344,20 @@ public class ReaderPanel extends JPanel {
         restoreScrollTimer.setRepeats(false);
         saveScrollTimer = new Timer(700, e -> saveReadingProgress());
         saveScrollTimer.setRepeats(false);
+        editorScrollPane.getVerticalScrollBar().addMouseListener(new MouseAdapter() {
+            @Override public void mousePressed(MouseEvent event) {
+                cancelScrollRestore();
+                recordScrollPosition(true);
+            }
+        });
         editorScrollPane.getVerticalScrollBar().addAdjustmentListener(e -> {
+            if (e.getValueIsAdjusting()) cancelScrollRestore();
             if (pendingScrollOffset != null) {
                 if (editorScrollPane.getViewport().getHeight() > 0 && !restoreScrollTimer.isRunning()) {
                     restoreScrollTimer.start();
                 }
             } else {
-                recordScrollPosition();
+                recordScrollPosition(true);
             }
             updateStatusBar();
         });
@@ -567,7 +579,7 @@ public class ReaderPanel extends JPanel {
 
         bookLoader.open(book, content -> {
             currentContent = content;
-            book.setLastOpenedTimestamp(System.currentTimeMillis());
+            storageService.markOpened(book);
             for (Chapter chapter : currentContent.getChapters()) tocListModel.addElement(chapter);
             ReadingPosition position = requestedPosition != null ? requestedPosition
                     : new ReadingPosition(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(), book.getScrollOffset(),
@@ -706,6 +718,7 @@ public class ReaderPanel extends JPanel {
 
     private void goToPosition(ReadingPosition position, String link) {
         if (pdfView || currentContent == null || currentContent.getChapters().isEmpty()) return;
+        if (anchors != null && pendingScrollOffset == null) saveReadingProgress();
         int totalChapters = currentContent.getChapters().size();
         this.currentChapterIndex = Math.max(0, Math.min(totalChapters - 1, position.chapterIndex()));
 
@@ -724,12 +737,13 @@ public class ReaderPanel extends JPanel {
         showPageAt(position.scrollOffset(), target == null ? -1 : target.offset(), link, position.textOffset());
         if (!anchors.isReady()) {
             var document = bookEditorPane.getDocument();
+            long version = navigationVersion;
             anchorIndex.start(() -> new ReaderAnchors(pages).index(), indexed -> {
                 if (currentChapterPages != pages || closing || disposed) return;
                 anchors = indexed;
                 var exact = indexed.locate(position.textOffset());
                 if (exact != null && document == bookEditorPane.getDocument()
-                        && position.textOffset() == currentBook.getTextOffset()) {
+                        && version == navigationVersion && position.textOffset() == currentBook.getTextOffset()) {
                     currentPageIndex = exact.page();
                     showPageAt(position.scrollOffset(), exact.offset(), link, position.textOffset());
                 } else {
@@ -885,12 +899,12 @@ public class ReaderPanel extends JPanel {
             return;
         }
 
-        restoreScrollTimer.stop();
         SmoothScrollUtil.resetScroll(editorScrollPane, requested == SCROLL_TO_END ? bottom : Math.min(bottom, requested));
+        restoreScrollTimer.stop();
         pendingScrollOffset = null;
         pendingTextOffset = -1;
         pendingLink = null;
-        recordScrollPosition();
+        recordScrollPosition(false);
         int anchor = captureTextOffset();
         if (anchor >= 0 && legacyBookmark != null) {
             String id = legacyBookmark;
@@ -927,12 +941,30 @@ public class ReaderPanel extends JPanel {
         return anchors.capture(currentPageIndex, bookEditorPane.getDocument(), offset);
     }
 
-    private void recordScrollPosition() {
+    private void cancelScrollRestore() {
+        advanceNavigation();
+        if (pendingScrollOffset == null) return;
+        restoreScrollTimer.stop();
+        pendingScrollOffset = null;
+        pendingTextOffset = -1;
+        pendingLink = null;
+        legacyBookmark = null;
+    }
+
+    private void advanceNavigation() {
+        navigationVersion++;
+        if (currentBook != null && anchors != null && !anchors.isReady()) {
+            currentBook.setTextOffset(-1);
+        }
+    }
+
+    private void recordScrollPosition(boolean changedByUser) {
         if (pdfView || disposed || closing || currentBook == null || currentContent == null) return;
         JScrollBar bar = editorScrollPane.getVerticalScrollBar();
         if (bar.getVisibleAmount() <= 0 || editorScrollPane.getViewport().getHeight() <= 0) return;
         int offset = bar.getValue();
         if (currentBook.getScrollOffset() != offset) {
+            if (changedByUser) advanceNavigation();
             currentBook.setScrollOffset(offset);
             saveScrollTimer.restart();
         }
@@ -985,6 +1017,7 @@ public class ReaderPanel extends JPanel {
             JScrollBar vBar = editorScrollPane.getVerticalScrollBar();
             int bottom = vBar.getMaximum() - vBar.getVisibleAmount();
             if (vBar.getValue() < bottom) {
+                cancelScrollRestore();
                 int step = Math.max(1, (int) (editorScrollPane.getViewport().getHeight() * 0.85));
                 vBar.setValue(Math.min(bottom, vBar.getValue() + step));
                 saveReadingProgress();
@@ -1008,6 +1041,7 @@ public class ReaderPanel extends JPanel {
             JScrollBar vBar = editorScrollPane.getVerticalScrollBar();
             int prevVal = vBar.getValue() - (int) (editorScrollPane.getViewport().getHeight() * 0.85);
             if (vBar.getValue() > vBar.getMinimum()) {
+                cancelScrollRestore();
                 vBar.setValue(Math.max(0, prevVal));
                 saveReadingProgress();
             } else if (currentChapterIndex > 0) {
@@ -1055,11 +1089,12 @@ public class ReaderPanel extends JPanel {
             return;
         }
         if (closing || currentBook == null || currentContent == null || currentContent.getChapters().isEmpty()) return;
-        boolean scrolling = storageService.getSettings().getReadingMode() == ReaderSettings.ReadingMode.SCROLL;
+        boolean scrolling = chapterLayout != null && chapterLayout.mode() == ReaderSettings.ReadingMode.SCROLL;
+        if (scrolling && pendingScrollOffset != null) return;
         JScrollBar bar = editorScrollPane.getVerticalScrollBar();
         int range = bar.getMaximum() - bar.getMinimum() - bar.getVisibleAmount();
         ReaderProgress.update(currentBook, currentChapterIndex, currentContent.getChapters().size(), currentPageIndex,
-                currentChapterPages.size(), scrolling, pendingScrollOffset == null, bar.getValue() - bar.getMinimum(), range);
+                currentChapterPages.size(), scrolling, bar.getValue() - bar.getMinimum(), range);
         if (pendingScrollOffset == null && anchors != null && anchors.isReady()) {
             currentBook.setTextOffset(captureTextOffset());
         }
@@ -1162,6 +1197,7 @@ public class ReaderPanel extends JPanel {
                 int step = (int) autoScrollSubPixel;
                 autoScrollSubPixel -= step;
                 int nextVal = Math.min(max, vBar.getValue() + step);
+                cancelScrollRestore();
                 vBar.setValue(nextVal);
                 SmoothScrollUtil.syncTarget(editorScrollPane, nextVal);
             }
@@ -1360,7 +1396,7 @@ public class ReaderPanel extends JPanel {
 
     private void searchInBook(ReaderTextSearch.Direction direction) {
         if (currentChapterPages.isEmpty() || disposed) return;
-        Pattern query = ReaderTextSearch.query(searchBar.query());
+        var query = ReaderTextSearch.query(searchBar.query());
         if (query.pattern().isEmpty()) {
             clearSearch();
             return;
@@ -1379,8 +1415,8 @@ public class ReaderPanel extends JPanel {
             }
             if (!match.page().equals(start)) goToChapterAndPage(match.page().chapter(), match.page().index());
             searchMatch = match;
-            searchPattern = query;
-            searchBar.setStatus(match.wrapped() ? "Поиск по кругу" : "");
+            searchBar.setStatus(match.continues() ? "Совпадение продолжается на следующей странице"
+                    : match.wrapped() ? "Поиск по кругу" : "");
             var document = bookEditorPane.getDocument();
             SwingUtilities.invokeLater(() -> {
                 if (searchMatch == match && bookEditorPane.getDocument() == document) showSearchHighlight(true);
@@ -1394,7 +1430,6 @@ public class ReaderPanel extends JPanel {
     private void clearSearch() {
         searchRequest.cancel();
         searchMatch = null;
-        searchPattern = null;
         searchBar.setStatus("");
         removeSearchHighlight();
     }
@@ -1410,7 +1445,7 @@ public class ReaderPanel extends JPanel {
         removeSearchHighlight();
         if (searchMatch == null) return;
         try {
-            var range = ReaderTextSearch.locate(bookEditorPane.getDocument(), searchPattern, searchMatch.occurrence());
+            var range = ReaderTextSearch.locate(bookEditorPane.getDocument(), searchMatch.visible());
             if (range == null) {
                 searchBar.setStatus("Не удалось выделить текст");
                 return;
@@ -1419,10 +1454,9 @@ public class ReaderPanel extends JPanel {
             searchHighlight = bookEditorPane.getHighlighter().addHighlight(range.start(), range.end(),
                     new DefaultHighlighter.DefaultHighlightPainter(color));
             if (reveal) {
+                cancelScrollRestore();
                 var view = bookEditorPane.modelToView2D(range.start());
                 if (view != null && !bookEditorPane.getVisibleRect().contains(view.getBounds())) {
-                    restoreScrollTimer.stop();
-                    pendingScrollOffset = null;
                     int center = view.getBounds().y - editorScrollPane.getViewport().getHeight() / 3;
                     SmoothScrollUtil.resetScroll(editorScrollPane, Math.max(0, center));
                 }

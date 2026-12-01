@@ -4,6 +4,8 @@ import com.luminaread.service.catalog.ChapterUpdates;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Function;
@@ -19,6 +21,9 @@ final class FavoriteUpdates extends JPanel {
     private final JLabel languageLabel = new JLabel("Язык глав:");
     private ThemePalette theme = ThemePalette.byId(null);
     private boolean checking;
+    private long run;
+    private JDialog resultDialog;
+    private JTextArea resultText;
 
     FavoriteUpdates(boolean chooseLanguage, Function<String, List<ChapterUpdates.Title>> titles) {
         super(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -36,14 +41,14 @@ final class FavoriteUpdates extends JPanel {
         add(check);
         check.addActionListener(event -> {
             if (checking) {
-                cancel();
+                stopCheck();
+                resultText.append("\nПроверка отменена. Выше показаны полученные результаты.\n");
                 return;
             }
             String language = languages == null ? "" : languages.getSelectedIndex() == 0 ? "ru" : "en";
             List<ChapterUpdates.Title> snapshot = titles.apply(language);
             if (snapshot.isEmpty()) return;
-            setChecking(true);
-            request.start(() -> ChapterUpdates.check(snapshot), this::showResults, this::showError);
+            startCheck(snapshot);
         });
     }
 
@@ -64,6 +69,16 @@ final class FavoriteUpdates extends JPanel {
     }
 
     void cancel() {
+        stopCheck();
+        if (resultDialog != null) {
+            resultDialog.dispose();
+            resultDialog = null;
+            resultText = null;
+        }
+    }
+
+    private void stopCheck() {
+        run++;
         request.cancel();
         if (checking) setChecking(false);
     }
@@ -74,9 +89,11 @@ final class FavoriteUpdates extends JPanel {
         if (languages != null) languages.setEnabled(!active);
     }
 
-    private void showResults(List<ChapterUpdates.Entry> results) {
-        setChecking(false);
-        JTextArea report = new JTextArea(report(results), Math.min(16, results.size() * 2 + 2), 46);
+    private void startCheck(List<ChapterUpdates.Title> titles) {
+        cancel();
+        long version = run;
+        setChecking(true);
+        JTextArea report = new JTextArea("Главы после сохранённой позиции\n", Math.min(16, titles.size() * 3 + 2), 46);
         report.setEditable(false);
         report.setLineWrap(true);
         report.setWrapStyleWord(true);
@@ -91,33 +108,62 @@ final class FavoriteUpdates extends JPanel {
         if (languages != null) title += " · " + languages.getSelectedItem();
         JScrollPane scroll = new JScrollPane(report);
         ModernUiFactory.styleScrollPane(scroll, theme);
-        JOptionPane.showMessageDialog(this, scroll, title, JOptionPane.PLAIN_MESSAGE);
+        resultText = report;
+        JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this), title, Dialog.ModalityType.MODELESS);
+        JPanel content = new JPanel(new BorderLayout(0, 10));
+        content.setBackground(theme.getSurface());
+        content.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+        content.add(scroll, BorderLayout.CENTER);
+        JButton close = ModernUiFactory.createFlatButton("Закрыть", theme);
+        close.addActionListener(event -> dialog.dispose());
+        content.add(close, BorderLayout.SOUTH);
+        dialog.setContentPane(content);
+        dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
+                KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
+        dialog.addWindowListener(new WindowAdapter() {
+            @Override public void windowClosed(WindowEvent event) {
+                if (resultDialog == dialog) cancel();
+            }
+        });
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        resultDialog = dialog;
+        request.start(() -> ChapterUpdates.check(titles, entry -> SwingUtilities.invokeLater(() -> {
+            if (version == run && checking) report.append(formatEntry(entry));
+        })), results -> {
+            setChecking(false);
+            report.setText(report(results));
+            report.setCaretPosition(0);
+        }, this::showError);
+        dialog.pack();
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
     }
 
     private void showError(Throwable error) {
         setChecking(false);
         LOG.log(Level.WARNING, "Ошибка проверки обновлений", error);
-        JOptionPane.showMessageDialog(this, "Не удалось проверить обновления избранного.",
-                "Обновления в избранном", JOptionPane.ERROR_MESSAGE);
+        resultText.append("\nНе удалось завершить проверку обновлений избранного.\n");
     }
 
     static String report(List<ChapterUpdates.Entry> entries) {
         StringBuilder text = new StringBuilder("Главы после сохранённой позиции\n");
         entries.stream().sorted(Comparator.comparing(entry -> entry.result().status()))
-                .forEach(entry -> {
-                    var result = entry.result();
-                    String message = switch (result.status()) {
-                        case NEW -> "Новых глав: " + result.newChapters() + " · " + result.latest();
-                        case CAUGHT_UP -> "Новых глав нет";
-                        case NOT_STARTED -> result.latest().isEmpty() ? "Чтение ещё не начато"
-                                : "Чтение ещё не начато · " + result.latest();
-                        case NO_CHAPTERS -> "Доступных глав нет";
-                        case UNKNOWN_POSITION -> "Не удалось сравнить главы с сохранённой позицией";
-                        case UNAVAILABLE -> "Не удалось загрузить главы";
-                    };
-                    text.append('\n').append(entry.name().replace('\n', ' ').replace('\r', ' '))
-                            .append('\n').append(message).append('\n');
-                });
+                .forEach(entry -> text.append(formatEntry(entry)));
         return text.toString();
+    }
+
+    private static String formatEntry(ChapterUpdates.Entry entry) {
+        var result = entry.result();
+        String message = switch (result.status()) {
+            case NEW -> "Новых глав: " + result.newChapters() + " · " + result.latest();
+            case CAUGHT_UP -> "Новых глав нет";
+            case NOT_STARTED -> result.latest().isEmpty() ? "Чтение ещё не начато"
+                    : "Чтение ещё не начато · " + result.latest();
+            case NO_CHAPTERS -> "Доступных глав нет";
+            case UNKNOWN_POSITION -> "Не удалось сравнить главы с сохранённой позицией";
+            case UNAVAILABLE -> "Не удалось загрузить главы";
+            case TIMED_OUT -> "Не проверено за отведённое время";
+        };
+        return "\n" + entry.name().replace('\n', ' ').replace('\r', ' ') + "\n" + message + "\n";
     }
 }

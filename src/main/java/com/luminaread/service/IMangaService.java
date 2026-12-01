@@ -3,6 +3,7 @@ package com.luminaread.service;
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
+import com.luminaread.service.catalog.CatalogPreferences;
 
 import java.awt.image.BufferedImage;
 import java.util.List;
@@ -21,6 +22,8 @@ public interface IMangaService {
     List<String> fetchPageUrls(MangaChapter chapter);
 
     BufferedImage loadImageCached(String urlStr);
+
+    CatalogPreferences preferences();
 
     void saveMangaState(Map<String, MangaItem> favorites,
                         Map<String, MangaItem> history,

@@ -18,6 +18,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
 import java.util.zip.CheckedInputStream;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -51,6 +53,12 @@ public final class LibraryBackup {
     }
 
     public Summary exportTo(Path destination, boolean includeBooks) throws IOException {
+        return exportTo(destination, includeBooks, () -> false, ignored -> {});
+    }
+
+    public Summary exportTo(Path destination, boolean includeBooks, BooleanSupplier cancelled, IntConsumer progress)
+            throws IOException {
+        checkCancelled(cancelled);
         Path target = destination.toAbsolutePath().normalize();
         if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Выберите новое имя архива.");
@@ -62,16 +70,21 @@ public final class LibraryBackup {
             int included = 0;
             try {
                 try (var zip = new ZipOutputStream(Files.newOutputStream(temporary))) {
-                    long total = add(zip, catalogFile, CATALOG, CATALOG_LIMIT);
+                    long total = add(zip, catalogFile, CATALOG, CATALOG_LIMIT, cancelled);
                     if (includeBooks) {
+                        int checked = 0;
                         for (Source book : snapshot.books()) {
+                            checkCancelled(cancelled);
                             Path source = Path.of(book.path());
-                            if (!Files.isRegularFile(source) || Files.size(source) == 0) continue;
-                            total += add(zip, source, BOOKS + book.id(), Math.min(BOOK_LIMIT, ARCHIVE_LIMIT - total));
-                            included++;
+                            if (Files.isRegularFile(source) && Files.size(source) > 0) {
+                                total += add(zip, source, BOOKS + book.id(), Math.min(BOOK_LIMIT, ARCHIVE_LIMIT - total), cancelled);
+                                included++;
+                            }
+                            progress.accept(++checked * 100 / snapshot.books().size());
                         }
                     }
                 }
+                checkCancelled(cancelled);
                 Files.move(temporary, target);
             } finally {
                 Files.deleteIfExists(temporary);
@@ -83,18 +96,28 @@ public final class LibraryBackup {
     }
 
     public Preview inspect(Path backup) throws IOException {
+        return inspect(backup, () -> false);
+    }
+
+    public Preview inspect(Path backup, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
         try (var zip = open(backup)) {
-            return read(zip).preview();
+            return read(zip, cancelled).preview();
         }
     }
 
     public void stageRestore(Path backup, Preview confirmed) throws IOException {
+        stageRestore(backup, confirmed, () -> false);
+    }
+
+    public void stageRestore(Path backup, Preview confirmed, BooleanSupplier cancelled) throws IOException {
+        checkCancelled(cancelled);
         try (var zip = open(backup)) {
-            Contents contents = read(zip);
+            Contents contents = read(zip, cancelled);
             if (!contents.preview().equals(confirmed)) {
                 throw new IOException("Архив изменился. Откройте его снова для проверки.");
             }
-            restoreFiles(zip, contents.catalog());
+            restoreFiles(zip, contents.catalog(), cancelled);
         }
     }
 
@@ -105,13 +128,14 @@ public final class LibraryBackup {
         return new ZipFile(backup.toFile());
     }
 
-    private Contents read(ZipFile zip) throws IOException {
+    private Contents read(ZipFile zip, BooleanSupplier cancelled) throws IOException {
         if (zip.size() > ENTRY_LIMIT) throw new IOException("Слишком много записей в архиве.");
         ZipEntry catalogEntry = null;
         Map<String, Long> files = new HashMap<>();
         var entries = zip.entries();
         long total = 0;
         while (entries.hasMoreElements()) {
+            checkCancelled(cancelled);
             var entry = entries.nextElement();
             String name = entry.getName();
             long size = entry.getSize();
@@ -132,7 +156,7 @@ public final class LibraryBackup {
         if (catalogEntry == null) throw new IOException("Архив библиотеки LuminaRead не распознан.");
         Path catalogPath = Files.createTempFile(library.profileDirectory(), ".backup-", ".bin");
         try {
-            extract(zip, catalogEntry, catalogPath, CATALOG_LIMIT);
+            extract(zip, catalogEntry, catalogPath, CATALOG_LIMIT, cancelled);
             var catalog = LibraryStorageService.readBackupState(catalogPath);
             if (!validate(catalog).containsAll(files.keySet())) {
                 throw new IOException("В архиве есть файлы без записей в каталоге.");
@@ -144,26 +168,28 @@ public final class LibraryBackup {
         }
     }
 
-    private void restoreFiles(ZipFile zip, PersistentState catalog) throws IOException {
+    private void restoreFiles(ZipFile zip, PersistentState catalog, BooleanSupplier cancelled) throws IOException {
         Path root = Files.createTempDirectory(library.getBooksDir(), "Recovered-");
         Map<String, String> currentPaths = new HashMap<>();
         for (Book book : library.getAllBooks()) currentPaths.put(book.getId(), book.getFilePath());
         try {
             long remaining = ARCHIVE_LIMIT - zip.getEntry(CATALOG).getSize();
             for (Book book : catalog.books) {
+                checkCancelled(cancelled);
                 var entry = zip.getEntry(BOOKS + book.getId());
                 Path target = root.resolve(book.getId()).resolve(portableName(book.getFilePath()));
                 String current = currentPaths.get(book.getId());
                 if (entry != null) {
                     Files.createDirectory(target.getParent());
                     Files.createFile(target);
-                    remaining -= extract(zip, entry, target, Math.min(BOOK_LIMIT, remaining));
+                    remaining -= extract(zip, entry, target, Math.min(BOOK_LIMIT, remaining), cancelled);
                 } else if (current != null && Files.isRegularFile(Path.of(current))) {
                     book.setFilePath(current);
                     continue;
                 }
                 book.setFilePath(target.toString());
             }
+            checkCancelled(cancelled);
             library.stageRestore(catalog);
         } catch (IOException | RuntimeException ex) {
             try (var paths = Files.walk(root)) {
@@ -246,12 +272,13 @@ public final class LibraryBackup {
         return new Summary(catalog.books.size(), catalog.bookmarks.size(), catalog.highlights.size(), files);
     }
 
-    private static long add(ZipOutputStream zip, Path source, String name, long limit) throws IOException {
+    private static long add(ZipOutputStream zip, Path source, String name, long limit, BooleanSupplier cancelled)
+            throws IOException {
         var before = Files.readAttributes(source, BasicFileAttributes.class);
         if (before.size() > limit) throw new IOException("Книги превышают допустимый размер архива.");
         zip.putNextEntry(new ZipEntry(name));
         try (InputStream in = Files.newInputStream(source)) {
-            long size = transfer(in, zip, limit);
+            long size = transfer(in, zip, limit, cancelled);
             var after = Files.readAttributes(source, BasicFileAttributes.class);
             if (size == 0 || size != before.size() || size != after.size()
                     || !before.lastModifiedTime().equals(after.lastModifiedTime())
@@ -263,10 +290,11 @@ public final class LibraryBackup {
         }
     }
 
-    private static long extract(ZipFile zip, ZipEntry entry, Path target, long limit) throws IOException {
+    private static long extract(ZipFile zip, ZipEntry entry, Path target, long limit, BooleanSupplier cancelled)
+            throws IOException {
         try (var in = new CheckedInputStream(zip.getInputStream(entry), new CRC32());
              var out = Files.newOutputStream(target, StandardOpenOption.WRITE)) {
-            long size = transfer(in, out, Math.min(limit, entry.getSize()));
+            long size = transfer(in, out, Math.min(limit, entry.getSize()), cancelled);
             if (size != entry.getSize() || in.getChecksum().getValue() != entry.getCrc()) {
                 throw new IOException("Запись архива повреждена.");
             }
@@ -274,16 +302,22 @@ public final class LibraryBackup {
         }
     }
 
-    private static long transfer(InputStream in, OutputStream out, long limit) throws IOException {
+    private static long transfer(InputStream in, OutputStream out, long limit, BooleanSupplier cancelled) throws IOException {
         byte[] buffer = new byte[32 * 1024];
         long total = 0;
         for (int count; (count = in.read(buffer)) != -1; ) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Операция отменена.");
+            checkCancelled(cancelled);
             if (count > limit - total) throw new IOException("Превышен допустимый размер архива.");
             out.write(buffer, 0, count);
             total += count;
         }
         return total;
+    }
+
+    private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedIOException {
+        if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
+            throw new InterruptedIOException("Операция отменена.");
+        }
     }
 
     private record Contents(PersistentState catalog, Preview preview) {}

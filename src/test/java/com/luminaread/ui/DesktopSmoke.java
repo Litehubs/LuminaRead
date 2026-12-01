@@ -488,7 +488,10 @@ public final class DesktopSmoke {
     }
 
     private static void verifyUpdateReport(String title, String name, String result) throws Exception {
-        await(() -> dialog(title) != null, "show favorite updates");
+        await(() -> {
+            JDialog report = dialog(title);
+            return report != null && find(report, JTextArea.class).getText().contains(result);
+        }, "show favorite updates");
         onEdt(() -> {
             JDialog report = dialog(title);
             String text = find(report, JTextArea.class).getText();

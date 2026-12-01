@@ -5,6 +5,7 @@ import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.IMangaService;
 import com.luminaread.service.YandexAuthService;
+import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.util.WrapLayout;
 
@@ -19,6 +20,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
@@ -117,6 +119,7 @@ public class MangaPanel extends JPanel {
     private boolean isZenActive = false;
     private AutoScrollController autoScroll;
     private boolean searchStarted;
+    private final CatalogPreferenceWriter preferenceWriter;
 
     private ThemePalette currentTheme = ThemePalette.byId(null);
     private final CatalogExploreView exploreView;
@@ -135,7 +138,10 @@ public class MangaPanel extends JPanel {
         setOpaque(false);
         mainContainer.setOpaque(false);
 
-        loadPreferences();
+        var preferences = mangaService.preferences();
+        loadPreferences(preferences);
+        preferenceWriter = new CatalogPreferenceWriter(preferences,
+                error -> UiPersistenceErrors.show(this, "Не удалось сохранить настройки чтения манги.", error));
 
         exploreView = buildExploreView();
         mainContainer.addCard("EXPLORE", exploreView);
@@ -182,11 +188,17 @@ public class MangaPanel extends JPanel {
         cancelDetailRequests();
         currentLoadToken.incrementAndGet();
         workers.close();
+        preferenceWriter.close();
         if (autoScroll != null) autoScroll.stop();
     }
 
-    private void loadPreferences() {
+    CompletableFuture<Void> flushPreferences() {
+        return preferenceWriter.flush();
+    }
+
+    private void loadPreferences(CatalogPreferences preferences) {
         mangaService.loadMangaState(favoriteManga, historyManga, lastReadChapterMap, readerPrefs);
+        preferences.load(readerPrefs);
         readingMode = ReaderPreferenceValues.integer(readerPrefs, "readingMode", readingMode, MODE_SCROLL, MODE_PAGED);
         alignmentMode = ReaderPreferenceValues.integer(readerPrefs, "alignmentMode", alignmentMode, ALIGN_LEFT, ALIGN_FIT_WIDTH);
         zoomWidth = ReaderPreferenceValues.integer(readerPrefs, "zoomWidth", zoomWidth, 500, 1800);
@@ -199,14 +211,18 @@ public class MangaPanel extends JPanel {
     }
 
     private void savePreferences() {
-        readerPrefs.put("readingMode", String.valueOf(readingMode));
-        readerPrefs.put("alignmentMode", String.valueOf(alignmentMode));
-        readerPrefs.put("zoomWidth", String.valueOf(zoomWidth));
-        readerPrefs.put("pageGap", String.valueOf(pageGap));
-        readerPrefs.put("dimmerPercent", String.valueOf((int) Math.round(dimmerOpacity * 100)));
-        readerPrefs.put("bgColor", String.format("%06x", readerBgColor.getRGB() & 0xFFFFFF));
-        readerPrefs.put("autoHideSidebar", String.valueOf(autoHideSidebar));
-        readerPrefs.put("autoScrollSpeed", String.valueOf(autoScrollSpeed));
+        preferenceWriter.submit(Map.of(
+                "readingMode", String.valueOf(readingMode),
+                "alignmentMode", String.valueOf(alignmentMode),
+                "zoomWidth", String.valueOf(zoomWidth),
+                "pageGap", String.valueOf(pageGap),
+                "dimmerPercent", String.valueOf((int) Math.round(dimmerOpacity * 100)),
+                "bgColor", String.format("%06x", readerBgColor.getRGB() & 0xFFFFFF),
+                "autoHideSidebar", String.valueOf(autoHideSidebar),
+                "autoScrollSpeed", String.valueOf(autoScrollSpeed)));
+    }
+
+    private void saveListState() {
         try {
             persistListState();
         } catch (java.io.UncheckedIOException | SecurityException ex) {
@@ -258,7 +274,7 @@ public class MangaPanel extends JPanel {
         return favoriteManga.values().stream().map(item -> {
             ChapterProgress saved = ChapterProgress.read(item.id, lastReadChapterMap, readerPrefs);
             ChapterUpdates.Progress progress = saved == null ? null : saved.updatePosition();
-            return new ChapterUpdates.Title(item.getDisplayTitle() + " · " + item.source,
+            return new ChapterUpdates.Title(item.getDisplayTitle() + " · " + item.source, item.source,
                     () -> ChapterUpdates.manga(mangaService.fetchChapters(item), language, progress));
         }).toList();
     }
@@ -307,7 +323,7 @@ public class MangaPanel extends JPanel {
                 favoriteManga.put(currentManga.id, currentManga);
                 favToggleBtn.setText("★ В избранном манги");
             }
-            savePreferences();
+            saveListState();
         });
 
         detailsToolbar.add(backBtn, BorderLayout.WEST);
@@ -730,7 +746,7 @@ public class MangaPanel extends JPanel {
         currentPages = Collections.emptyList();
         this.currentManga = item;
         historyManga.put(item.id, item);
-        savePreferences();
+        saveListState();
 
         detailTitle.setText((item.rusTitle != null && !item.rusTitle.isEmpty()) ? item.rusTitle : item.title);
         detailBadges.setText("Источник: " + item.source + "   |   Рейтинг: " + item.rating + "   |   Статус: " + item.status);
@@ -839,8 +855,8 @@ public class MangaPanel extends JPanel {
             if (currentManga != null && !currentPages.isEmpty()) {
                 historyManga.remove(currentManga.id);
                 historyManga.put(currentManga.id, currentManga);
-                ChapterProgress.remember(currentManga.id, ch.id, ch.number, lastReadChapterMap, readerPrefs);
-                savePreferences();
+                ChapterProgress.remember(currentManga.id, ch.id, ch.volume, ch.number, lastReadChapterMap, readerPrefs);
+                saveListState();
             }
             currentPageIndex = targetInitialPage == -1 ? Math.max(0, currentPages.size() - 1) : 0;
             renderReaderPages();

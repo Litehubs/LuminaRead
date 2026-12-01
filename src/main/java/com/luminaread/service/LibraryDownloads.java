@@ -62,7 +62,11 @@ final class LibraryDownloads {
     Book run(DownloadTask task, LibraryStorageService library, DoubleConsumer progress) throws Exception {
         if (!active.add(task.getId())) throw new IllegalStateException("Загрузка уже выполняется.");
         try {
-            if (task.getImportedBook() != null) return task.getImportedBook();
+            if (task.getImportedBookId() != null) {
+                Book existing = library.findBook(task.getImportedBookId());
+                if (existing == null) throw new IOException("Книга удалена из библиотеки.");
+                return existing;
+            }
             var queue = new DownloadQueue(library.getBooksDir());
             File file;
             try {
@@ -95,8 +99,7 @@ final class LibraryDownloads {
             try {
                 if (tasks.stream().anyMatch(current -> current.getId().equals(task.getId()))) continue;
                 if (!saved.bookId().isBlank()) {
-                    task.setImportedBook(library.getAllBooks().stream()
-                            .filter(book -> book.getId().equals(saved.bookId())).findFirst().orElse(null));
+                    task.setImportedBookId(saved.bookId());
                     task.setProgressPercent(100);
                     task.setStatus(DownloadTask.Status.COMPLETED);
                     track(task);
@@ -151,7 +154,7 @@ final class LibraryDownloads {
         } catch (IOException ex) {
             LOG.log(Level.WARNING, "Книга добавлена, но не удалось обновить запись загрузки", ex);
         }
-        task.setImportedBook(imported);
+        task.setImportedBookId(imported.getId());
         task.setStatus(DownloadTask.Status.COMPLETED);
         changed.run();
         return imported;
