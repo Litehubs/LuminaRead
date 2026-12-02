@@ -6,6 +6,7 @@ import com.luminaread.model.ReaderSettings;
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.ranobe.RanobeItemFactory;
+import com.luminaread.service.LibraryBackup;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.service.MangaService;
 import com.luminaread.service.OnlineCatalogService;
@@ -161,7 +162,8 @@ public final class DesktopSmoke {
                 return reader.isShowing() && find(reader, JEditorPane.class).getText().contains("Smoke paragraph")
                         && book.getCurrentPageInChapter() == 1;
             }, "continue reading at saved page");
-            verifyBackupDialog(windows[0], profile);
+            Path archive = profile.resolve("desktop-check.zip");
+            verifyBackupDialog(windows[0], storage, archive);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
             verifyTextPdf(windows[0], profile);
@@ -173,6 +175,7 @@ public final class DesktopSmoke {
                     && b.getCurrentPageInChapter() == 0 && Path.of(b.getFilePath()).equals(relocated)),
                     "Restart lost the quote's page or relocated path");
             verifyRestoredPdf(reopened, pdfId);
+            verifyFailedBackupRecovery(reopened, profile, archive, pdfId);
 
             System.out.println("Desktop smoke passed: " + System.getProperty("os.name") + " / " + UIManager.getLookAndFeel().getName());
         } finally {
@@ -500,25 +503,96 @@ public final class DesktopSmoke {
         });
     }
 
-    private static void verifyBackupDialog(MainWindow window, Path profile) throws Exception {
+    private static void verifyBackupDialog(MainWindow window, LibraryStorageService storage, Path archive) throws Exception {
         onEdt(() -> {
             button(find(window, ReaderPanel.class), "< Полка").doClick();
             button(window, "Настройки и загрузки").doClick();
         });
         var section = find(window, BackupSection.class);
-        Path archive = profile.resolve("desktop-check.zip");
         SwingUtilities.invokeLater(() -> button(section, "Создать копию").doClick());
         await(() -> dialog("Куда сохранить резервную копию") != null, "choose a backup destination");
         onEdt(() -> approveFile("Куда сохранить резервную копию", archive));
-        await(() -> Files.isRegularFile(archive) && button(section, "Восстановить из архива").isEnabled(),
+        await(() -> Files.isRegularFile(archive) && availableButton(section, "Восстановить из архива"),
                 "save a backup");
-        SwingUtilities.invokeLater(() -> button(section, "Восстановить из архива").doClick());
+        previewBackup(section, "Восстановить из архива", archive);
+        onEdt(() -> button(dialog("Восстановление библиотеки"), "Отмена").doClick());
+        await(() -> dialog("Восстановление библиотеки") == null, "cancel restoration preview");
+        require(!storage.restoreStatus().pending(), "Cancel staged a restore");
+
+        previewBackup(section, "Восстановить из архива", archive);
+        onEdt(() -> button(dialog("Восстановление библиотеки"), "Восстановить при запуске").doClick());
+        await(() -> storage.restoreStatus().pending() && availableButton(section, "Выбрать другой архив")
+                && availableButton(section, "Отменить восстановление"), "show scheduled restoration controls");
+
+        previewBackup(section, "Выбрать другой архив", archive);
+        onEdt(() -> {
+            var preview = dialog("Восстановление библиотеки");
+            require(availableButton(preview, "Заменить копию для восстановления"), "Missing replacement confirmation");
+            button(preview, "Отмена").doClick();
+        });
+        await(() -> dialog("Восстановление библиотеки") == null, "cancel replacement preview");
+        require(storage.restoreStatus().pending(), "Cancel replacement removed the existing plan");
+
+        SwingUtilities.invokeLater(() -> button(section, "Отменить восстановление").doClick());
+        await(() -> dialog("Отмена восстановления") != null, "confirm cancellation of a scheduled restoration");
+        onEdt(() -> find(dialog("Отмена восстановления"), JOptionPane.class).setValue(JOptionPane.YES_OPTION));
+        await(() -> !storage.restoreStatus().pending() && availableButton(section, "Восстановить из архива"),
+                "cancel scheduled restoration");
+        require(Files.isRegularFile(archive), "Cancel removed the backup archive");
+    }
+
+    private static void previewBackup(BackupSection section, String action, Path archive) throws Exception {
+        SwingUtilities.invokeLater(() -> button(section, action).doClick());
         await(() -> dialog("Выберите резервную копию LuminaRead") != null, "choose a backup to restore");
         onEdt(() -> approveFile("Выберите резервную копию LuminaRead", archive));
         await(() -> dialog("Восстановление библиотеки") != null, "preview restoration");
-        onEdt(() -> button(dialog("Восстановление библиотеки"), "Отмена").doClick());
-        await(() -> dialog("Восстановление библиотеки") == null, "cancel restoration");
-        require(!Files.exists(profile.resolve(".luminaread/library-restore.bin")), "Cancel staged a restore");
+    }
+
+    private static void verifyFailedBackupRecovery(LibraryStorageService storage, Path profile, Path archive,
+                                                   String liveBookId) throws Exception {
+        Path blocker = Files.createDirectory(profile.resolve(".luminaread/library-before-restore.bin"));
+        Path marker = Files.createFile(blocker.resolve("keep"));
+        var backup = new LibraryBackup(storage);
+        var preview = backup.inspect(archive);
+        backup.stageRestore(archive, preview);
+        var failed = new LibraryStorageService();
+        require(failed.restoreStatus().pending() && !failed.restoreStatus().failure().isBlank()
+                && failed.findBook(liveBookId) != null, "Failed restore did not retain the current library and its plan");
+
+        MainWindow[] windows = new MainWindow[1];
+        onEdt(() -> {
+            windows[0] = new MainWindow(failed, new OnlineCatalogService(), new TtsService(), text -> "");
+            windows[0].setSize(1040, 720);
+            windows[0].setVisible(true);
+            button(windows[0], "Настройки и загрузки").doClick();
+        });
+        var section = find(windows[0], BackupSection.class);
+        onEdt(() -> require(availableButton(section, "Причина сбоя")
+                && availableButton(section, "Повторить восстановление")
+                && availableButton(section, "Выбрать другой архив")
+                && availableButton(section, "Отменить восстановление"), "Missing failed restoration actions"));
+        SwingUtilities.invokeLater(() -> button(section, "Причина сбоя").doClick());
+        await(() -> dialog("Причина сбоя восстановления") != null, "show restoration failure details");
+        onEdt(() -> {
+            var details = dialog("Причина сбоя восстановления");
+            var explanation = find(details, JTextArea.class);
+            require(explanation != null && !explanation.getText().isBlank(), "Missing restoration failure reason");
+            details.dispose();
+        });
+
+        Files.delete(marker);
+        Files.delete(blocker);
+        onEdt(() -> button(section, "Повторить восстановление").doClick());
+        await(() -> failed.restoreStatus().pending() && failed.restoreStatus().failure().isBlank()
+                && availableButton(section, "Отменить восстановление")
+                && !availableButton(section, "Причина сбоя"), "retry failed restoration");
+        require(failed.findBook(liveBookId) != null, "Retry before restart changed the current library");
+        onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
+        await(() -> !windows[0].isDisplayable(), "close the recovery window");
+        var restored = new LibraryStorageService();
+        require(!restored.restoreStatus().pending() && restored.findBook(liveBookId) == null
+                        && restored.getAllBooks().size() == preview.summary().books(),
+                "Restart did not apply the retried restoration");
     }
 
     private static void approveFile(String title, Path file) {
@@ -577,6 +651,11 @@ public final class DesktopSmoke {
             }
         }
         return null;
+    }
+
+    private static boolean availableButton(Container root, String text) {
+        var action = button(root, text);
+        return action != null && action.isShowing() && action.isEnabled();
     }
 
     private static <T> T find(Container root, Class<T> type) {

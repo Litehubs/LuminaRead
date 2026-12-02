@@ -22,10 +22,10 @@ import java.awt.Component;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.io.File;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.Locale;
-import java.io.InterruptedIOException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.BooleanSupplier;
@@ -38,18 +38,20 @@ final class BackupSection extends JPanel {
     private final JCheckBox includeBooks = new JCheckBox("Включить файлы книг");
     private final JButton export = new JButton("Создать копию");
     private final JButton restore = new JButton("Восстановить из архива");
+    private final JButton retry = new JButton("Повторить восстановление");
+    private final JButton discard = new JButton("Отменить восстановление");
+    private final JButton failureDetails = new JButton("Причина сбоя");
     private final JButton cancel = new JButton("Отменить");
     private final JLabel title = new JLabel("Резервная копия библиотеки");
     private final JLabel status = new JLabel("Сохраняет библиотеку, прогресс, закладки, цитаты и настройки.");
+    private final JLabel restoreStatus = new JLabel();
+    private final JPanel recovery = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private BackupTask<?> active;
     private boolean closed;
 
     BackupSection(LibraryStorageService library) {
         this.library = library;
         this.backup = new LibraryBackup(library);
-        if (library.hasRestoreFailure()) {
-            status.setText("Восстановление не завершилось. Открыта предыдущая библиотека.");
-        }
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
         setAlignmentX(Component.LEFT_ALIGNMENT);
         title.setFont(ModernUiFactory.uiFont(Font.BOLD, 16));
@@ -62,6 +64,12 @@ final class BackupSection extends JPanel {
         actions.add(export);
         actions.add(restore);
         actions.add(cancel);
+        recovery.setOpaque(false);
+        recovery.setAlignmentX(Component.LEFT_ALIGNMENT);
+        recovery.add(restoreStatus);
+        recovery.add(failureDetails);
+        recovery.add(retry);
+        recovery.add(discard);
         cancel.setVisible(false);
         cancel.addActionListener(event -> stop());
         status.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -69,18 +77,28 @@ final class BackupSection extends JPanel {
         add(title);
         add(Box.createVerticalStrut(6));
         add(actions);
+        add(recovery);
         add(status);
         export.addActionListener(event -> export());
         restore.addActionListener(event -> inspect());
+        retry.addActionListener(event -> retry());
+        discard.addActionListener(event -> discard());
+        failureDetails.addActionListener(event -> showDetails(library.restoreStatus().failure(),
+                "Причина сбоя восстановления"));
+        refreshRestore();
     }
 
     void applyTheme(ThemePalette theme) {
         setBackground(theme.getSurface());
         title.setForeground(theme.getTextPrimary());
         status.setForeground(theme.getTextSecondary());
+        restoreStatus.setForeground(theme.getTextSecondary());
         includeBooks.setForeground(theme.getTextPrimary());
         ModernUiFactory.stylePrimaryButton(export, theme);
         ModernUiFactory.styleFlatButton(restore, theme);
+        ModernUiFactory.styleFlatButton(retry, theme);
+        ModernUiFactory.styleFlatButton(discard, theme);
+        ModernUiFactory.styleFlatButton(failureDetails, theme);
         ModernUiFactory.styleFlatButton(cancel, theme);
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(theme.getBorder(), 1, true),
@@ -116,6 +134,7 @@ final class BackupSection extends JPanel {
     private void confirm(Path source, LibraryBackup.Preview preview) {
         status.setText("Архив проверен.");
         if (!isShowing()) return;
+        boolean replacing = library.restoreStatus().pending();
         LibraryBackup.Summary summary = preview.summary();
         String message = """
                 При следующем запуске библиотека, прогресс и настройки будут заменены данными из копии.
@@ -127,14 +146,47 @@ final class BackupSection extends JPanel {
                 его расположение можно будет указать при открытии книги.
                 """.formatted(library.getAllBooks().size(), library.getBookmarks(null).size(),
                 library.getHighlights(null).size(), summary.books(), summary.bookmarks(), summary.quotes(), summary.files());
-        Object[] choices = {"Восстановить при запуске", "Отмена"};
+        if (replacing) message = "Этот архив заменит ранее запланированное восстановление.\n\n" + message;
+        Object[] choices = {replacing ? "Заменить копию для восстановления" : "Восстановить при запуске", "Отмена"};
         int answer = JOptionPane.showOptionDialog(this, message, "Восстановление библиотеки",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.WARNING_MESSAGE, null, choices, choices[1]);
         if (answer != 0) return;
         run("Подготавливаю восстановление…", (cancelled, progress) -> {
-            backup.stageRestore(source, preview, cancelled);
+            if (replacing) backup.replaceRestore(source, preview, cancelled);
+            else backup.stageRestore(source, preview, cancelled);
             return null;
-        }, unused -> status.setText("Копия готова. Перезапустите LuminaRead, чтобы восстановить библиотеку."));
+        }, unused -> status.setText("Копия готова."));
+    }
+
+    private void retry() {
+        run("Проверяю отложенное восстановление…", (cancelled, progress) -> {
+            library.awaitWrites();
+            library.retryRestore(cancelled);
+            return null;
+        }, unused -> status.setText("Копия проверена и готова к восстановлению."));
+    }
+
+    private void discard() {
+        if (JOptionPane.showConfirmDialog(this,
+                "Отменить отложенное восстановление? Библиотека и архив останутся доступны.",
+                "Отмена восстановления", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        run("Отменяю восстановление…", (cancelled, progress) -> {
+            if (cancelled.getAsBoolean()) throw new InterruptedIOException("Операция отменена.");
+            library.cancelRestore();
+            return null;
+        }, unused -> status.setText("Запланированное восстановление отменено."));
+    }
+
+    private void refreshRestore() {
+        var current = library.restoreStatus();
+        boolean pending = current.pending();
+        boolean failed = pending && !current.failure().isBlank();
+        restore.setText(pending ? "Выбрать другой архив" : "Восстановить из архива");
+        restoreStatus.setText(failed ? "Восстановление не удалось. Открыта предыдущая библиотека."
+                : "Перезапустите LuminaRead, чтобы восстановить библиотеку.");
+        failureDetails.setVisible(failed);
+        retry.setVisible(failed);
+        recovery.setVisible(pending);
     }
 
     private static JFileChooser chooser(String title) {
@@ -198,6 +250,7 @@ final class BackupSection extends JPanel {
             finished.complete(null);
             if (closed) return;
             setBusy(false);
+            refreshRestore();
             try {
                 T result = get();
                 if (!cancelRequested) success.accept(result);
@@ -212,12 +265,7 @@ final class BackupSection extends JPanel {
                 }
                 status.setText("Операцию не удалось завершить.");
                 if (!isShowing() || cancelRequested) return;
-                var details = new JTextArea(ex.getCause().getMessage(), 4, 42);
-                details.setLineWrap(true);
-                details.setWrapStyleWord(true);
-                details.setEditable(false);
-                JOptionPane.showMessageDialog(BackupSection.this, new JScrollPane(details),
-                        "Ошибка резервного копирования", JOptionPane.ERROR_MESSAGE);
+                showDetails(ex.getCause().getMessage(), "Ошибка резервного копирования");
             }
         }
     }
@@ -225,8 +273,19 @@ final class BackupSection extends JPanel {
     private void setBusy(boolean busy) {
         export.setEnabled(!busy);
         restore.setEnabled(!busy);
+        retry.setEnabled(!busy);
+        discard.setEnabled(!busy);
+        failureDetails.setEnabled(!busy);
         includeBooks.setEnabled(!busy);
         cancel.setEnabled(busy);
         cancel.setVisible(busy);
+    }
+
+    private void showDetails(String reason, String title) {
+        var details = new JTextArea(reason, 4, 42);
+        details.setLineWrap(true);
+        details.setWrapStyleWord(true);
+        details.setEditable(false);
+        JOptionPane.showMessageDialog(this, new JScrollPane(details), title, JOptionPane.ERROR_MESSAGE);
     }
 }

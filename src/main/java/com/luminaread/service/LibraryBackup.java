@@ -125,13 +125,39 @@ public final class LibraryBackup {
     }
 
     public void stageRestore(Path backup, Preview confirmed, BooleanSupplier cancelled) throws IOException {
+        stageRestore(backup, confirmed, false, cancelled);
+    }
+
+    public void replaceRestore(Path backup, Preview confirmed, BooleanSupplier cancelled) throws IOException {
+        stageRestore(backup, confirmed, true, cancelled);
+    }
+
+    private void stageRestore(Path backup, Preview confirmed, boolean replace, BooleanSupplier cancelled)
+            throws IOException {
         checkCancelled(cancelled);
-        try (var zip = open(backup)) {
-            Contents contents = read(zip, cancelled);
-            if (!contents.preview().equals(confirmed)) {
-                throw new IOException("Архив изменился. Откройте его снова для проверки.");
+        var expected = library.restoreStatus();
+        Path root = null;
+        try {
+            PersistentState catalog;
+            try (var zip = open(backup)) {
+                Contents contents = read(zip, cancelled);
+                if (!contents.preview().equals(confirmed)) {
+                    throw new IOException("Архив изменился. Откройте его снова для проверки.");
+                }
+                catalog = contents.catalog();
+                root = Files.createTempDirectory(library.getBooksDir(), "Recovered-");
+                restoreFiles(zip, catalog, root, cancelled);
             }
-            restoreFiles(zip, contents.catalog(), cancelled);
+            library.stageRestore(catalog, replace, expected, cancelled);
+        } catch (IOException | RuntimeException ex) {
+            if (root != null) {
+                try (var paths = Files.walk(root)) {
+                    for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                } catch (IOException | RuntimeException cleanup) {
+                    ex.addSuppressed(cleanup);
+                }
+            }
+            throw ex;
         }
     }
 
@@ -183,36 +209,25 @@ public final class LibraryBackup {
         }
     }
 
-    private void restoreFiles(ZipFile zip, PersistentState catalog, BooleanSupplier cancelled) throws IOException {
-        Path root = Files.createTempDirectory(library.getBooksDir(), "Recovered-");
+    private void restoreFiles(ZipFile zip, PersistentState catalog, Path root, BooleanSupplier cancelled)
+            throws IOException {
         Map<String, String> currentPaths = new HashMap<>();
         for (Book book : library.getAllBooks()) currentPaths.put(book.getId(), book.getFilePath());
-        try {
-            long remaining = ARCHIVE_LIMIT - zip.getEntry(CATALOG).getSize();
-            for (Book book : catalog.books) {
-                checkCancelled(cancelled);
-                var entry = zip.getEntry(BOOKS + book.getId());
-                Path target = root.resolve(book.getId()).resolve(portableName(book.getFilePath()));
-                String current = currentPaths.get(book.getId());
-                if (entry != null) {
-                    Files.createDirectory(target.getParent());
-                    Files.createFile(target);
-                    remaining -= extract(zip, entry, target, Math.min(BOOK_LIMIT, remaining), cancelled);
-                } else if (current != null && Files.isRegularFile(Path.of(current))) {
-                    book.setFilePath(current);
-                    continue;
-                }
-                book.setFilePath(target.toString());
-            }
+        long remaining = ARCHIVE_LIMIT - zip.getEntry(CATALOG).getSize();
+        for (Book book : catalog.books) {
             checkCancelled(cancelled);
-            library.stageRestore(catalog, cancelled);
-        } catch (IOException | RuntimeException ex) {
-            try (var paths = Files.walk(root)) {
-                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-            } catch (IOException cleanup) {
-                ex.addSuppressed(cleanup);
+            var entry = zip.getEntry(BOOKS + book.getId());
+            Path target = root.resolve(book.getId()).resolve(portableName(book.getFilePath()));
+            String current = currentPaths.get(book.getId());
+            if (entry != null) {
+                Files.createDirectory(target.getParent());
+                Files.createFile(target);
+                remaining -= extract(zip, entry, target, Math.min(BOOK_LIMIT, remaining), cancelled);
+            } else if (current != null && Files.isRegularFile(Path.of(current))) {
+                book.setFilePath(current);
+                continue;
             }
-            throw ex;
+            book.setFilePath(target.toString());
         }
     }
 
