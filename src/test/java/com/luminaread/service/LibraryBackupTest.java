@@ -11,12 +11,14 @@ import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.abort;
 
 class LibraryBackupTest {
     @TempDir Path home;
@@ -269,21 +271,152 @@ class LibraryBackupTest {
         assertEquals(book.getId(), new LibraryStorageService(home).getAllBooks().get(0).getId());
     }
 
-    @Test void aBlockedRestoreLeavesTheCurrentCatalogReadable() throws Exception {
+    @Test void retryValidatesAndPreparesRollbackWithoutChangingTheCurrentCatalog() throws Exception {
         var library = new LibraryStorageService(home);
-        library.importBookFile(Files.writeString(home.resolve("book.txt"), "Book").toFile(), false);
+        var book = library.importBookFile(Files.writeString(home.resolve("book.txt"), "Book").toFile(), false);
         var backup = new LibraryBackup(library);
         var archive = home.resolve("metadata.zip");
         backup.exportTo(archive, false);
+        library.toggleFavorite(book.getId());
         var catalog = home.resolve(".luminaread/library_state.bin");
         byte[] original = Files.readAllBytes(catalog);
         Path blocked = Files.createDirectory(home.resolve(".luminaread/library-before-restore.bin"));
-        Files.createFile(blocked.resolve("keep"));
+        Path keep = Files.createFile(blocked.resolve("keep"));
         backup.stageRestore(archive, backup.inspect(archive));
+        assertEquals(new LibraryStorageService.RestoreStatus(true, ""), library.restoreStatus());
+        Path staged = home.resolve(".luminaread/library-restore.bin");
+        byte[] originalStaging = Files.readAllBytes(staged);
+
         var reopened = new LibraryStorageService(home);
         assertTrue(reopened.hasRestoreFailure());
-        assertEquals(1, reopened.getAllBooks().size());
+        assertTrue(reopened.restoreStatus().pending());
+        assertTrue(reopened.restoreStatus().failure().contains("папка"));
+        assertTrue(reopened.findBook(book.getId()).isFavorite());
+        assertThrows(IOException.class, () -> reopened.retryRestore(() -> false));
+        assertThrows(InterruptedIOException.class, () -> reopened.retryRestore(() -> true));
+        assertTrue(reopened.hasRestoreFailure());
+        assertArrayEquals(originalStaging, Files.readAllBytes(staged));
         assertArrayEquals(original, Files.readAllBytes(catalog));
-        assertTrue(Files.exists(home.resolve(".luminaread/library-restore.bin")));
+
+        Files.delete(keep);
+        Files.delete(blocked);
+        reopened.retryRestore(() -> false);
+        assertEquals(new LibraryStorageService.RestoreStatus(true, ""), reopened.restoreStatus());
+        assertTrue(reopened.findBook(book.getId()).isFavorite());
+        assertArrayEquals(originalStaging, Files.readAllBytes(staged));
+        assertArrayEquals(original, Files.readAllBytes(catalog));
+        assertArrayEquals(original, Files.readAllBytes(blocked));
+
+        var restored = new LibraryStorageService(home);
+        assertEquals(new LibraryStorageService.RestoreStatus(false, ""), restored.restoreStatus());
+        assertFalse(restored.findBook(book.getId()).isFavorite());
+    }
+
+    @Test void replacementKeepsThePreviousPlanUntilANewPlanIsReady() throws Exception {
+        Path source = Files.writeString(home.resolve("book.txt"), "Book source");
+        var library = new LibraryStorageService(home);
+        var book = library.importBookFile(source.toFile(), false);
+        var backup = new LibraryBackup(library);
+        var first = home.resolve("first.zip");
+        backup.exportTo(first, true);
+        library.toggleFavorite(book.getId());
+        var second = home.resolve("second.zip");
+        backup.exportTo(second, true);
+        library.toggleFavorite(book.getId());
+        var secondPreview = backup.inspect(second);
+
+        backup.stageRestore(first, backup.inspect(first));
+        Path staged = library.profileDirectory().resolve("library-restore.bin");
+        byte[] oldPlan = Files.readAllBytes(staged);
+        var oldStagedCatalog = LibraryStorageService.readBackupState(staged, () -> false);
+        Path oldRecoveredBook = Path.of(oldStagedCatalog.books.get(0).getFilePath());
+        byte[] active = Files.readAllBytes(library.profileDirectory().resolve("library_state.bin"));
+        byte[] firstArchive = Files.readAllBytes(first);
+        byte[] secondArchive = Files.readAllBytes(second);
+
+        Path broken = Files.writeString(home.resolve("broken.zip"), "Broken archive");
+        assertThrows(IOException.class, () -> backup.replaceRestore(broken, secondPreview, () -> false));
+        assertThrows(IOException.class, () -> backup.replaceRestore(first, secondPreview, () -> false));
+        assertThrows(InterruptedIOException.class, () -> backup.replaceRestore(second, secondPreview, () -> {
+            try (var files = Files.list(library.profileDirectory())) {
+                return files.anyMatch(path -> path.getFileName().toString().startsWith(".restore-"));
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }));
+        assertArrayEquals(oldPlan, Files.readAllBytes(staged));
+        assertEquals(new LibraryStorageService.RestoreStatus(true, ""), library.restoreStatus());
+        try (var recovered = Files.list(library.getBooksDir())) {
+            assertEquals(1, recovered.count());
+        }
+
+        backup.replaceRestore(second, secondPreview, () -> false);
+        assertArrayEquals(active, Files.readAllBytes(library.profileDirectory().resolve("library_state.bin")));
+        assertFalse(library.findBook(book.getId()).isFavorite());
+        assertEquals("Book source", Files.readString(source));
+        assertEquals("Book source", Files.readString(oldRecoveredBook));
+        assertArrayEquals(firstArchive, Files.readAllBytes(first));
+        assertArrayEquals(secondArchive, Files.readAllBytes(second));
+        assertTrue(new LibraryStorageService(home).findBook(book.getId()).isFavorite());
+    }
+
+    @Test void cancelledPlanKeepsTheActiveBookArchiveAndCatalog() throws Exception {
+        var library = new LibraryStorageService(home);
+        var file = Files.writeString(home.resolve("book.txt"), "Book source");
+        var book = library.importBookFile(file.toFile(), false);
+        var archive = home.resolve("metadata.zip");
+        var backup = new LibraryBackup(library);
+        backup.exportTo(archive, false);
+        backup.stageRestore(archive, backup.inspect(archive));
+        Path marker = library.profileDirectory().resolve("library-restore.bin");
+        var staged = LibraryStorageService.readBackupState(marker, () -> false);
+        assertEquals(file, Path.of(staged.books.get(0).getFilePath()));
+        byte[] archived = Files.readAllBytes(archive);
+        Path activePath = library.profileDirectory().resolve("library_state.bin");
+        byte[] active = Files.readAllBytes(activePath);
+
+        library.cancelRestore();
+        library.cancelRestore();
+        assertFalse(Files.exists(marker));
+        assertEquals(new LibraryStorageService.RestoreStatus(false, ""), library.restoreStatus());
+        assertArrayEquals(active, Files.readAllBytes(activePath));
+        assertArrayEquals(archived, Files.readAllBytes(archive));
+        assertEquals("Book source", Files.readString(file));
+        assertNotNull(new LibraryStorageService(home).findBook(book.getId()));
+    }
+
+    @Test void recognizesAStageWrittenWithThePreviousMarkerFormat() throws Exception {
+        var library = new LibraryStorageService(home);
+        Path source = Files.writeString(home.resolve("book.txt"), "Book source");
+        var book = library.importBookFile(source.toFile(), false);
+        var staged = library.backupSnapshot(new ReaderSettings(library.getSettings()));
+        staged.settingsEmbeddedAuthoritative = true;
+        staged.progressGeneration = UUID.randomUUID().toString();
+        staged.books.get(0).setFavorite(true);
+        library.writeCatalog(library.profileDirectory().resolve("library-restore.bin"), staged, () -> false);
+
+        var restarted = new LibraryStorageService(home);
+        assertTrue(restarted.findBook(book.getId()).isFavorite());
+        assertFalse(restarted.restoreStatus().pending());
+    }
+
+    @Test void invalidMarkerIsReportedAndCancellingASymlinkKeepsItsTarget() throws Exception {
+        var library = new LibraryStorageService(home);
+        Path marker = library.profileDirectory().resolve("library-restore.bin");
+        Path unrelated = Files.writeString(home.resolve("keep.txt"), "Keep this file");
+        try {
+            Files.createSymbolicLink(marker, unrelated);
+        } catch (IOException | UnsupportedOperationException ex) {
+            abort("Symbolic links are unavailable");
+        }
+        var reopened = new LibraryStorageService(home);
+        assertTrue(reopened.restoreStatus().pending());
+        assertTrue(reopened.hasRestoreFailure());
+        assertThrows(IOException.class, () -> reopened.retryRestore(() -> false));
+
+        reopened.cancelRestore();
+        assertFalse(Files.isSymbolicLink(marker));
+        assertEquals("Keep this file", Files.readString(unrelated));
+        assertEquals(new LibraryStorageService.RestoreStatus(false, ""), reopened.restoreStatus());
     }
 }

@@ -20,17 +20,24 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FilterInputStream;
 import java.io.FilterOutputStream;
+import java.io.InterruptedIOException;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.OutputStream;
 import java.io.Serializable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryNotEmptyException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.OpenOption;
+import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
@@ -45,6 +52,10 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
+import static java.nio.file.StandardCopyOption.ATOMIC_MOVE;
+import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 
 public class LibraryStorageService {
     static final long MAX_STATE_BYTES = 256L * 1024 * 1024;
@@ -96,7 +107,7 @@ public class LibraryStorageService {
     private final Map<String, ProgressStore.Position> checkpoints = new HashMap<>();
     private final Set<String> bookIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private PersistentState state;
-    private IOException restoreFailure;
+    private volatile RestoreStatus restoreStatus = new RestoreStatus(false, "");
     private volatile Shelf shelf;
     private final java.util.concurrent.Executor writer = new java.util.concurrent.ThreadPoolExecutor(
             0, 1, 2, java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), task -> {
@@ -113,6 +124,8 @@ public class LibraryStorageService {
                     .findFirst().map(collection -> Set.copyOf(collection.bookIds())).orElse(Set.of());
         }
     }
+
+    public record RestoreStatus(boolean pending, String failure) {}
 
     private void publishShelf() {
         shelf = new Shelf(List.copyOf(state.books), List.copyOf(state.bookmarks), List.copyOf(state.highlights),
@@ -235,16 +248,18 @@ public class LibraryStorageService {
 
     static PersistentState readBackupState(Path path, BooleanSupplier cancelled) throws IOException {
         try {
-            if (readState(path, MAX_STATE_BYTES, cancelled) instanceof PersistentState catalog) return catalog;
+            if (readState(path, MAX_STATE_BYTES, cancelled, NOFOLLOW_LINKS) instanceof PersistentState catalog) {
+                return catalog;
+            }
         } catch (ClassNotFoundException ex) {
             throw new IOException("Неизвестная версия библиотеки.", ex);
         }
         throw new IOException("Неизвестный формат библиотеки.");
     }
 
-    private static Object readState(Path path, long limit, BooleanSupplier cancelled)
+    private static Object readState(Path path, long limit, BooleanSupplier cancelled, OpenOption... options)
             throws IOException, ClassNotFoundException {
-        try (var file = Files.newByteChannel(path)) {
+        try (var file = Files.newByteChannel(path, options)) {
             if (file.size() > limit) throw new IOException("Файл библиотеки слишком большой");
             var checked = new FilterInputStream(Channels.newInputStream(file)) {
                 @Override public int read(byte[] data, int offset, int length) throws IOException {
@@ -293,14 +308,31 @@ public class LibraryStorageService {
         return copy;
     }
 
-    void stageRestore(PersistentState restored, BooleanSupplier cancelled) throws IOException {
+    void stageRestore(PersistentState restored, boolean replace, RestoreStatus expected, BooleanSupplier cancelled)
+            throws IOException {
         synchronized (restoreLock) {
-            if (Files.exists(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("Восстановление уже запланировано. Перезапустите LuminaRead.");
+            if (restoreStatus != expected) {
+                throw new IOException("План восстановления изменился. Начните операцию заново.");
             }
+            boolean pending = pendingRestoreAttributes() != null;
+            if (replace && !pending) throw new IOException("Нет запланированного восстановления для замены.");
+            if (!replace && pending) throw new IOException("Восстановление уже запланировано. Перезапустите LuminaRead.");
             restored.settingsEmbeddedAuthoritative = true;
-            restored.progressGeneration = java.util.UUID.randomUUID().toString();
-            writeCatalog(pendingRestore, restored, cancelled);
+            restored.progressGeneration = UUID.randomUUID().toString();
+            Path staged = Files.createTempFile(dataDir, ".restore-", ".bin");
+            try {
+                writeCatalog(staged, restored, cancelled);
+                LibraryBackup.checkCancelled(cancelled);
+                Files.move(staged, pendingRestore, ATOMIC_MOVE, REPLACE_EXISTING);
+            } catch (IOException | RuntimeException ex) {
+                try {
+                    Files.deleteIfExists(staged);
+                } catch (IOException | RuntimeException cleanup) {
+                    ex.addSuppressed(cleanup);
+                }
+                throw ex;
+            }
+            restoreStatus = new RestoreStatus(true, "");
         }
     }
 
@@ -309,30 +341,128 @@ public class LibraryStorageService {
     }
 
     public boolean hasRestoreFailure() {
-        return restoreFailure != null;
+        return !restoreStatus().failure().isEmpty();
+    }
+
+    public RestoreStatus restoreStatus() {
+        return restoreStatus;
+    }
+
+    public void retryRestore(BooleanSupplier cancelled) throws IOException {
+        synchronized (restoreLock) {
+            LibraryBackup.checkCancelled(cancelled);
+            if (pendingRestoreAttributes() == null) {
+                restoreStatus = new RestoreStatus(false, "");
+                throw new IOException("Нет запланированного восстановления.");
+            }
+            try {
+                readPendingRestore(cancelled);
+                saveBeforeRestore(cancelled);
+                restoreStatus = new RestoreStatus(true, "");
+            } catch (InterruptedIOException ex) {
+                throw ex;
+            } catch (IOException ex) {
+                recordRestoreFailure(ex);
+                throw ex;
+            }
+        }
+    }
+
+    public void cancelRestore() throws IOException {
+        synchronized (restoreLock) {
+            Files.deleteIfExists(pendingRestore);
+            restoreStatus = new RestoreStatus(false, "");
+        }
     }
 
     private PersistentState applyPendingRestore() {
-        if (!Files.isRegularFile(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
         try {
-            var restored = readBackupState(pendingRestore, () -> false);
+            if (pendingRestoreAttributes() == null) return null;
+            var restored = readPendingRestore(() -> false);
+            saveBeforeRestore(() -> false);
+            try {
+                Files.move(pendingRestore, stateFile, ATOMIC_MOVE, REPLACE_EXISTING);
+            } catch (IOException ex) {
+                throw restoreError("Не удалось применить запланированную копию библиотеки.", ex);
+            }
+            return restored;
+        } catch (IOException ex) {
+            recordRestoreFailure(ex instanceof FileSystemException
+                    ? restoreError("Не удалось открыть запланированную копию библиотеки.", ex) : ex);
+            return null;
+        }
+    }
+
+    private BasicFileAttributes pendingRestoreAttributes() throws IOException {
+        try {
+            return Files.readAttributes(pendingRestore, BasicFileAttributes.class, NOFOLLOW_LINKS);
+        } catch (NoSuchFileException ex) {
+            return null;
+        }
+    }
+
+    private PersistentState readPendingRestore(BooleanSupplier cancelled) throws IOException {
+        try {
+            var attributes = pendingRestoreAttributes();
+            if (attributes == null || !attributes.isRegularFile()) {
+                throw new IOException("Запланированная копия недоступна.");
+            }
+            var restored = readBackupState(pendingRestore, cancelled);
             LibraryBackup.validate(restored);
             if (!ProgressStore.validId(restored.progressGeneration)) {
                 throw new IOException("Не найден новый каталог прогресса.");
             }
-            Path previous = dataDir.resolve("library-before-restore.bin");
-            if (Files.exists(stateFile)) {
-                AtomicFile.write(previous, stateLimit, out -> Files.copy(stateFile, out));
-            }
-            Files.move(pendingRestore, stateFile, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            LibraryBackup.checkCancelled(cancelled);
             return restored;
+        } catch (InterruptedIOException ex) {
+            throw ex;
         } catch (IOException ex) {
-            restoreFailure = ex;
-            java.util.logging.Logger.getLogger(LibraryStorageService.class.getName())
-                    .log(java.util.logging.Level.WARNING, "Не удалось применить восстановление библиотеки.", ex);
-            return null;
+            throw restoreError("Не удалось проверить запланированную копию библиотеки.", ex);
         }
+    }
+
+    private void saveBeforeRestore(BooleanSupplier cancelled) throws IOException {
+        if (Files.notExists(stateFile)) return;
+        Path previous = dataDir.resolve("library-before-restore.bin");
+        try {
+            if (Files.isDirectory(previous, NOFOLLOW_LINKS)) {
+                throw new IOException("На месте файла отката находится папка.");
+            }
+            AtomicFile.write(previous, stateLimit, output -> {
+                Files.copy(stateFile, cancellableOutput(output, cancelled));
+                LibraryBackup.checkCancelled(cancelled);
+            });
+        } catch (InterruptedIOException ex) {
+            throw ex;
+        } catch (IOException ex) {
+            throw restoreError("Не удалось сохранить текущую библиотеку для отката.", ex);
+        }
+    }
+
+    private static IOException restoreError(String message, IOException cause) {
+        String detail;
+        if (cause instanceof AccessDeniedException) detail = "Доступ к файлу запрещён.";
+        else if (cause instanceof NoSuchFileException) detail = "Файл недоступен.";
+        else if (cause instanceof DirectoryNotEmptyException) detail = "Папка назначения не пуста.";
+        else if (cause instanceof AtomicMoveNotSupportedException) {
+            detail = "Файловая система не поддерживает атомарную замену.";
+        } else if (cause instanceof FileSystemException fileError) detail = fileError.getReason();
+        else detail = cause.getLocalizedMessage();
+        if (detail != null) {
+            detail = detail.replaceAll("[\\p{Cntrl}\\p{Cf}\\p{Zl}\\p{Zp}]", " ").strip();
+            int length = detail.codePointCount(0, detail.length());
+            if (length > 160) detail = detail.substring(0, detail.offsetByCodePoints(0, 160)) + "…";
+            if (!detail.isEmpty()) message += " " + detail;
+        }
+        return new IOException(message, cause);
+    }
+
+    private void recordRestoreFailure(IOException ex) {
+        String failure = ex.getLocalizedMessage();
+        if (failure == null || failure.isBlank()) failure = "Не удалось подготовить восстановление библиотеки.";
+        restoreStatus = new RestoreStatus(true, failure);
+        java.util.logging.Logger.getLogger(LibraryStorageService.class.getName())
+                .log(java.util.logging.Level.WARNING, "Не удалось подготовить восстановление библиотеки.", ex);
     }
 
     private void writeState(Path target, PersistentState catalog) throws IOException {
@@ -341,17 +471,20 @@ public class LibraryStorageService {
 
     void writeCatalog(Path target, PersistentState catalog, BooleanSupplier cancelled) throws IOException {
         AtomicFile.write(target, stateLimit, output -> {
-            var checked = new FilterOutputStream(output) {
-                @Override public void write(byte[] data, int offset, int length) throws IOException {
-                    LibraryBackup.checkCancelled(cancelled);
-                    out.write(data, offset, length);
-                }
-            };
-            var stream = new ObjectOutputStream(new BufferedOutputStream(checked, 32768));
+            var stream = new ObjectOutputStream(new BufferedOutputStream(cancellableOutput(output, cancelled), 32768));
             stream.writeObject(catalog);
             stream.flush();
             LibraryBackup.checkCancelled(cancelled);
         });
+    }
+
+    private static OutputStream cancellableOutput(OutputStream output, BooleanSupplier cancelled) {
+        return new FilterOutputStream(output) {
+            @Override public void write(byte[] data, int offset, int length) throws IOException {
+                LibraryBackup.checkCancelled(cancelled);
+                out.write(data, offset, length);
+            }
+        };
     }
 
     private void loadLegacySettings(Path settingsFile) {
