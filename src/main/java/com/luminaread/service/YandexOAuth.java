@@ -38,7 +38,7 @@ final class YandexOAuth {
     private final URI profileUrl;
     private final Duration timeout;
 
-    record Session(Profile profile, String token, Instant expiresAt) {
+    record Session(Profile profile, Instant expiresAt) {
         @Override public String toString() { return "Session[expiresAt=" + expiresAt + "]"; }
     }
 
@@ -58,8 +58,6 @@ final class YandexOAuth {
         this.timeout = Objects.requireNonNull(timeout);
     }
 
-    String clientId() { return clientId; }
-
     YandexPkce newPkce() {
         return YandexPkce.create(clientId);
     }
@@ -76,7 +74,7 @@ final class YandexOAuth {
         String token = text(fields.get("access_token"));
         if (!validToken(token)) throw new YandexAuthException(PROTOCOL);
         Instant expiresAt = expiration(fields.get("expires_in"));
-        return new Session(validate(token), token, expiresAt);
+        return new Session(validate(token), expiresAt);
     }
 
     Profile validate(String token) throws IOException, InterruptedException {

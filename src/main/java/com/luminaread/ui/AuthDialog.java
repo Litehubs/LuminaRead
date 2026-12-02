@@ -38,7 +38,7 @@ final class AuthDialog extends JDialog {
     private final JButton signIn;
     private final JButton signOut;
     private final JButton cancel;
-    private final JCheckBox remember = new JCheckBox("Сохранить вход на этом устройстве");
+    private final JCheckBox remember = new JCheckBox("Запомнить профиль на этом устройстве");
 
     private boolean loading = true;
     private boolean loadFailed;
@@ -157,7 +157,7 @@ final class AuthDialog extends JDialog {
 
     private static String accountNote(Account account) {
         if (account.status() == Status.VERIFIED && account.remember() == Remember.PROFILE) {
-            return "Сохранён профиль. Для следующего входа понадобится браузер.";
+            return "Профиль сохранён. После перезапуска потребуется вход в браузере.";
         }
         if (account.status() == Status.SAVED) {
             return "Чтобы снова подключить аккаунт, войдите в браузере.";

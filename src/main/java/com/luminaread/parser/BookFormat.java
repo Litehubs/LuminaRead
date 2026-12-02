@@ -1,6 +1,7 @@
 package com.luminaread.parser;
 
 import com.luminaread.util.CharsetDetector;
+import com.luminaread.util.ZipDirectory;
 
 import java.io.File;
 import java.io.IOException;
@@ -87,6 +88,7 @@ final class BookFormat {
     }
 
     private static String archiveFormat(File file, String suffix) throws IOException {
+        ZipDirectory.check(file.toPath(), 20_000);
         boolean fb2 = false;
         boolean xhtml = false;
         boolean images = false;

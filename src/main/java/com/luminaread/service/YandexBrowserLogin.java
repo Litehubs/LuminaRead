@@ -42,10 +42,6 @@ final class YandexBrowserLogin implements AutoCloseable {
         return callback.awaitCode();
     }
 
-    String clientId() {
-        return oauth.clientId();
-    }
-
     YandexOAuth.Session exchange(String code) throws IOException, InterruptedException {
         return oauth.exchange(code, pkce.verifier(), redirect);
     }

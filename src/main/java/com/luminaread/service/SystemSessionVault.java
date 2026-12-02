@@ -17,8 +17,6 @@ import java.util.concurrent.TimeoutException;
 
 interface SystemSessionVault {
     boolean available();
-    String read() throws IOException;
-    void write(String value) throws IOException;
     void remove() throws IOException;
 
     static SystemSessionVault forPlatform(String slot) {
@@ -37,10 +35,6 @@ interface SystemSessionVault {
     static SystemSessionVault unavailable() {
         return new SystemSessionVault() {
             @Override public boolean available() { return false; }
-            @Override public String read() { return null; }
-            @Override public void write(String value) throws IOException {
-                throw new IOException("Системное хранилище учётных данных недоступно");
-            }
             @Override public void remove() {}
         };
     }
@@ -60,24 +54,8 @@ final class MacKeychain implements SystemSessionVault {
         return Files.isExecutable(Path.of(PROGRAM));
     }
 
-    @Override public String read() throws IOException {
-        var result = VaultCommand.run(List.of(PROGRAM, "find-generic-password", "-s", SERVICE, "-a", slot, "-w"), "");
-        if (result.exitCode() == NOT_FOUND) return null;
-        result.check();
-        return result.output().strip();
-    }
-
-    @Override public void write(String value) throws IOException {
-        // Interactive mode reads one command from the pipe. All its variable fields are Base64url.
-        String input = "add-generic-password -U -s " + SERVICE + " -a " + slot + " -w " + value + "\n";
-        var result = VaultCommand.run(List.of(PROGRAM, "-q", "-i"), input);
-        result.check();
-        // Interactive security can return success even if its command failed.
-        if (!value.equals(read())) throw new IOException("Keychain did not confirm the credential write");
-    }
-
     @Override public void remove() throws IOException {
-        var result = VaultCommand.run(List.of(PROGRAM, "delete-generic-password", "-s", SERVICE, "-a", slot), "");
+        var result = VaultCommand.run(List.of(PROGRAM, "delete-generic-password", "-s", SERVICE, "-a", slot));
         if (result.exitCode() != NOT_FOUND) result.check();
     }
 }
@@ -95,20 +73,8 @@ final class LinuxVault implements SystemSessionVault {
         return Files.isExecutable(Path.of(TOOL));
     }
 
-    @Override public String read() throws IOException {
-        var result = VaultCommand.run(List.of(TOOL, "lookup", "application", APP, "profile", slot), "");
-        if (missing(result)) return null;
-        result.check();
-        return result.output().strip();
-    }
-
-    @Override public void write(String value) throws IOException {
-        VaultCommand.run(List.of(TOOL, "store", "--label=LuminaRead — Yandex ID",
-                "application", APP, "profile", slot), value).check();
-    }
-
     @Override public void remove() throws IOException {
-        var result = VaultCommand.run(List.of(TOOL, "clear", "application", APP, "profile", slot), "");
+        var result = VaultCommand.run(List.of(TOOL, "clear", "application", APP, "profile", slot));
         if (!missing(result)) result.check();
     }
 
@@ -131,36 +97,25 @@ final class WindowsVault implements SystemSessionVault {
         return Files.isRegularFile(program);
     }
 
-    @Override public String read() throws IOException {
-        var result = run("Read", "");
-        if (result.exitCode() == NOT_FOUND) return null;
-        result.check();
-        return result.output().strip();
-    }
-
-    @Override public void write(String value) throws IOException {
-        run("Write", value).check();
-    }
-
     @Override public void remove() throws IOException {
-        var result = run("Delete", "");
+        var result = deleteCredential();
         if (result.exitCode() != NOT_FOUND) result.check();
     }
 
-    private VaultCommand.Result run(String operation, String input) throws IOException {
+    private VaultCommand.Result deleteCredential() throws IOException {
         String script;
         try (var resource = WindowsVault.class.getResourceAsStream("/windows-credential.ps1")) {
             if (resource == null) throw new IOException("Компонент системного хранилища отсутствует");
             script = new String(BoundedInput.read(resource, 8192), StandardCharsets.UTF_8);
         }
-        String command = script.replace("@OPERATION@", operation).replace("@SLOT@", slot);
+        String command = script.replace("@SLOT@", slot);
         String encoded = Base64.getEncoder().encodeToString(command.getBytes(StandardCharsets.UTF_16LE));
         return VaultCommand.run(List.of(program.toString(), "-NoLogo", "-NoProfile", "-NonInteractive",
-                "-EncodedCommand", encoded), input);
+                "-EncodedCommand", encoded));
     }
 }
 
-/** A bounded subprocess exchange. Credentials are sent only through a pipe and never logged. */
+/** Runs a legacy removal command with bounded output and a time limit. */
 final class VaultCommand {
     private static final int MAX_OUTPUT = 4096;
     private static final long TIMEOUT_SECONDS = 15;
@@ -177,7 +132,7 @@ final class VaultCommand {
         }
     }
 
-    static Result run(List<String> command, String input) throws IOException {
+    static Result run(List<String> command) throws IOException {
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Работа с хранилищем прервана");
         Process process = new ProcessBuilder(command).start();
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
@@ -187,9 +142,7 @@ final class VaultCommand {
             }
         });
         FutureTask<String> exchange = start(() -> {
-            try (var out = process.getOutputStream()) {
-                out.write(input.getBytes(StandardCharsets.US_ASCII));
-            }
+            process.getOutputStream().close();
             try (var response = process.getInputStream()) {
                 return new String(BoundedInput.read(response, MAX_OUTPUT), StandardCharsets.US_ASCII);
             }

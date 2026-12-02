@@ -5,14 +5,13 @@ import com.luminaread.service.YandexAuthService.Remember;
 import com.luminaread.service.YandexProfileStore.Credential;
 
 import java.io.IOException;
-import java.time.Instant;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import static com.luminaread.service.YandexAuthException.Reason.*;
 
-/** Coordinates the profile file and secure vault. State changes run on the auth executor. */
+/** Coordinates the profile file and legacy credential cleanup. State changes run on the auth executor. */
 final class YandexAccountStore {
     private static final Logger LOG = Logger.getLogger(YandexAccountStore.class.getName());
     private final Supplier<YandexProfileStore> profiles;
@@ -38,38 +37,24 @@ final class YandexAccountStore {
         }
     }
 
-    /** Read-only vault access can run alongside the auth executor. */
-    YandexSessions.Saved readSession(String clientId) throws IOException {
-        return sessions.get().load(clientId);
+    void migrate(YandexProfileStore.SavedProfile saved) {
+        try {
+            deleteCredential();
+            if (saved != null && saved.credential() != Credential.NONE && credential == CredentialState.NONE) {
+                profiles.get().save(saved.profile(), Credential.NONE);
+            }
+        } catch (IOException | RuntimeException ex) {
+            LOG.log(Level.WARNING, "Unable to remove a legacy Yandex credential", ex);
+        }
     }
 
-    Remember remember(String clientId, YandexOAuth.Session session) throws IOException {
+    Remember remember(Profile profile) throws IOException {
         deleteCredential();
-        Profile profile = session.profile();
-        YandexProfileStore store;
         try {
-            store = profiles.get();
-            store.save(profile, Credential.NONE);
+            profiles.get().save(profile, Credential.NONE);
+            return Remember.PROFILE;
         } catch (IOException | RuntimeException ex) {
             throw new YandexAuthException(STORE_SAVE, ex);
-        }
-        try {
-            var vault = sessions.get();
-            if (!vault.available() || !session.expiresAt().isAfter(Instant.now())) return Remember.PROFILE;
-            // Record that cleanup is needed before writing to the other store.
-            store.save(profile, Credential.STAGED);
-            credential = CredentialState.PRESENT;
-            vault.save(clientId, new YandexSessions.Saved(session.token(), session.expiresAt()));
-            store.save(profile, Credential.SAVED);
-            return Remember.SESSION;
-        } catch (IOException | RuntimeException ex) {
-            try {
-                forgetSession(profile);
-            } catch (IOException | RuntimeException cleanup) {
-                ex.addSuppressed(cleanup);
-            }
-            LOG.log(Level.WARNING, "Unable to remember Yandex session", ex);
-            return Remember.PROFILE;
         }
     }
 
@@ -80,15 +65,6 @@ final class YandexAccountStore {
         } catch (IOException | RuntimeException ex) {
             throw new YandexAuthException(STORE_DELETE, ex);
         }
-    }
-
-    void forgetSession(Profile profile) throws IOException {
-        deleteCredential();
-        profiles.get().save(profile, Credential.NONE);
-    }
-
-    boolean hasCredential() {
-        return credential == CredentialState.PRESENT;
     }
 
     private void deleteCredential() throws YandexAuthException {
