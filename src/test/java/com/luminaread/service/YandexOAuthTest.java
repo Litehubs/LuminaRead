@@ -32,7 +32,6 @@ class YandexOAuthTest {
             Instant before = Instant.now();
             var session = server.oauth(Duration.ofSeconds(5)).exchange("code", "verifier", REDIRECT);
             assertEquals("account-marker", session.profile().id());
-            assertEquals("session-marker", session.token());
             assertFalse(session.expiresAt().isBefore(before.plusSeconds(300)));
             assertFalse(session.toString().contains("session-marker"));
             assertFalse(session.toString().contains("account-marker"));

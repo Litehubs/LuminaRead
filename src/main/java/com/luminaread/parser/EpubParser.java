@@ -4,6 +4,7 @@ import com.luminaread.model.BookContent;
 import com.luminaread.model.Chapter;
 import com.luminaread.util.CharsetDetector;
 import com.luminaread.util.HtmlSanitizer;
+import com.luminaread.util.ZipDirectory;
 
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -231,6 +232,7 @@ public class EpubParser implements BookParser {
         if (Files.size(file.toPath()) > MAX_ARCHIVE_BYTES)
             throw new ArchiveLimitException("Размер файла EPUB превышает допустимый предел");
 
+        ZipDirectory.check(file.toPath(), MAX_ENTRIES);
         Charset[] charsetsToTry = {
                 StandardCharsets.UTF_8,
                 Charset.isSupported("CP866") ? Charset.forName("CP866") : StandardCharsets.ISO_8859_1,

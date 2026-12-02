@@ -3,6 +3,7 @@ package com.luminaread.service;
 import com.luminaread.model.Book;
 import com.luminaread.model.ReaderSettings;
 import com.luminaread.service.LibraryStorageService.PersistentState;
+import com.luminaread.util.ZipDirectory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -138,6 +139,7 @@ public final class LibraryBackup {
         if (!Files.isRegularFile(backup) || Files.size(backup) > ARCHIVE_LIMIT + CATALOG_LIMIT) {
             throw new IOException("Архив недоступен или превышает допустимый размер.");
         }
+        ZipDirectory.check(backup, ENTRY_LIMIT);
         return new ZipFile(backup.toFile());
     }
 
@@ -243,7 +245,7 @@ public final class LibraryBackup {
             for (Book book : catalog.books) {
                 if (!ProgressStore.validId(book.getId()) || !ids.add(book.getId()) || book.getFilePath() == null
                         || book.getTitle() == null || book.getAuthor() == null || book.getFormat() == null
-                        || book.getSeries() == null || book.getDescription() == null
+                        || book.getSeries() == null || book.getDescription() == null || book.getTags() == null
                         || !Double.isFinite(book.getProgressPercent()) || book.getProgressPercent() < 0
                         || book.getProgressPercent() > 100 || book.getTextOffset() < -1 || book.getPdfPage() < -1
                         || book.isPdfPageView() && book.getPdfPage() < 0) {

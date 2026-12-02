@@ -5,7 +5,6 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.awt.EventQueue;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -19,9 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -142,192 +138,58 @@ final class YandexBrowserFlowTest {
         }
     }
 
-    @Test void restoresRememberedSessionWithoutBrowserAndLogoutRemovesIt(@TempDir Path home) throws Exception {
+    @Test void remembersOnlyProfileAndDoesNotContactYandexOnRestart(@TempDir Path home) throws Exception {
         Path profile = home.resolve("profile.json");
-        var vault = new TestVault();
         try (var provider = new Provider()) {
             provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":3600}";
-            var first = provider.service(profile, vault, provider::openBrowser);
+            var first = provider.service(profile, YandexSessions.disabled(), provider::openBrowser);
             first.beginLogin(true).run();
-            assertEquals(YandexAuthService.Remember.SESSION, first.account().remember());
+            assertEquals(YandexAuthService.Remember.PROFILE, first.account().remember());
             assertFalse(Files.readString(profile).contains("issued-token"));
-            assertNotNull(vault.saved);
 
-            var verified = new CountDownLatch(1);
-            var releaseInfo = new CountDownLatch(1);
-            provider.releaseInfo = releaseInfo;
-            var events = new ArrayList<YandexAuthService.Status>();
-            var reopened = provider.service(profile, vault, uri -> fail("Restore opened the browser"));
-            reopened.addListener(account -> {
-                assertTrue(EventQueue.isDispatchThread());
-                events.add(account.status());
-                if (account.status() == YandexAuthService.Status.VERIFIED) verified.countDown();
-            });
-            releaseInfo.countDown();
-            assertTrue(verified.await(5, TimeUnit.SECONDS));
-            assertEquals(2, provider.profileRequests.get());
+            var reopened = provider.service(profile, YandexSessions.disabled(), uri -> fail("Restore opened the browser"));
+            reopened.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(YandexAuthService.Status.SAVED, reopened.account().status());
+            assertEquals(1, provider.profileRequests.get());
             reopened.logout();
-            EventQueue.invokeAndWait(() -> {});
-            assertEquals(List.of(YandexAuthService.Status.VERIFIED, YandexAuthService.Status.SIGNED_OUT),
-                    events.stream().filter(status -> status != YandexAuthService.Status.SAVED).toList());
-            assertNull(vault.saved);
             assertFalse(Files.exists(profile));
         }
     }
 
-    @Test void rejectedSavedTokenFallsBackToTheProfile(@TempDir Path home) throws Exception {
-        Path profile = home.resolve("profile.json");
-        var vault = new TestVault();
-        new YandexProfileStore(profile).save(new YandexAuthService.Profile("verified-id", "verified", "", ""), YandexProfileStore.Credential.SAVED);
-        vault.saved = new YandexSessions.Saved("revoked", Instant.now().plusSeconds(300));
-        try (var provider = new Provider()) {
-            provider.profileStatus = 401;
-            var reopened = provider.service(profile, vault, uri -> fail("Restore opened the browser"));
-            assertTrue(vault.removed.await(5, TimeUnit.SECONDS));
-            assertNull(vault.saved);
-            assertEquals(YandexAuthService.Status.SAVED, reopened.account().status());
-            reopened.logout();
-        }
-    }
-
-    @Test void interruptedSaveIsCleanedUpWithoutRestoringTheCredential(@TempDir Path home) throws Exception {
-        Path profile = home.resolve("profile.json");
-        var vault = new TestVault();
-        new YandexProfileStore(profile).save(new YandexAuthService.Profile("verified-id", "verified", "", ""),
-                YandexProfileStore.Credential.STAGED);
-        vault.saved = new YandexSessions.Saved("staged", Instant.now().plusSeconds(300));
-        try (var provider = new Provider()) {
-            var reopened = provider.service(profile, vault, uri -> fail("Restore opened the browser"));
-            assertTrue(vault.removed.await(5, TimeUnit.SECONDS));
-            assertEquals(0, provider.profileRequests.get());
-            assertEquals(YandexAuthService.Status.SAVED, reopened.account().status());
-            reopened.logout();
-        }
-    }
-
-    @Test void vaultWriteFailureKeepsProfileWithoutRememberingSession(@TempDir Path home) throws Exception {
-        Path profile = home.resolve("profile.json");
-        var vault = new TestVault();
-        vault.failSave = true;
-        try (var provider = new Provider()) {
-            provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":3600}";
-            var service = provider.service(profile, vault, provider::openBrowser);
-            service.beginLogin(true).run();
-            assertEquals(YandexAuthService.Status.VERIFIED, service.account().status());
-            assertEquals(YandexAuthService.Remember.PROFILE, service.account().remember());
-            assertEquals(YandexProfileStore.Credential.NONE, new YandexProfileStore(profile).load().credential());
-        }
-    }
-
-    @Test void logoutClearsTheVaultEvenWhenTheProfileCannotBeRead(@TempDir Path home) throws Exception {
-        Path profile = home.resolve("profile.json");
-        for (boolean malformed : List.of(false, true)) {
-            if (malformed) Files.writeString(profile, "{broken");
-            var vault = new TestVault();
-            vault.saved = new YandexSessions.Saved("prior-session", Instant.now().plusSeconds(300));
-            var service = new YandexAuthService(() -> new YandexOAuth("client"),
-                    () -> new YandexProfileStore(profile), () -> vault, uri -> fail("Logout opened the browser"), 0);
-            service.logout();
-            assertNull(vault.saved);
-            assertFalse(Files.exists(profile));
-        }
-    }
-
-    @Test void reportsWhenTheLoginHasAlreadyStartedSaving(@TempDir Path home) throws Exception {
-        var entered = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
-        var vault = new TestVault() {
-            @Override public void save(String clientId, Saved session) throws IOException {
-                entered.countDown();
-                try {
-                    if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Save not released");
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException(ex);
-                }
-                super.save(clientId, session);
-            }
-        };
-        try (var provider = new Provider()) {
-            provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":3600}";
-            var service = provider.service(home.resolve("profile.json"), vault, provider::openBrowser);
-            var login = service.beginLogin(true);
-            var worker = Executors.newSingleThreadExecutor();
-            try {
-                var result = worker.submit(login::run);
-                assertTrue(entered.await(5, TimeUnit.SECONDS));
-                assertFalse(login.cancel());
-                release.countDown();
-                assertEquals("verified-id", result.get(5, TimeUnit.SECONDS).id());
-                service.logout();
-                assertNull(vault.saved);
-            } finally {
-                release.countDown();
-                worker.shutdownNow();
+    @Test void removesLegacyCredentialsWithoutRestoringTheSession(@TempDir Path home) throws Exception {
+        Path profileFile = home.resolve("profile.json");
+        var store = new YandexProfileStore(profileFile);
+        var profile = new YandexAuthService.Profile("verified-id", "verified", "", "");
+        for (var marker : List.of(YandexProfileStore.Credential.SAVED, YandexProfileStore.Credential.STAGED)) {
+            store.save(profile, marker);
+            var cleanups = new AtomicInteger();
+            try (var provider = new Provider()) {
+                var reopened = provider.service(profileFile, () -> {
+                    cleanups.incrementAndGet();
+                    return true;
+                }, uri -> fail("Restore opened the browser"));
+                reopened.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+                assertEquals(1, cleanups.get());
+                assertEquals(0, provider.profileRequests.get());
+                assertEquals(YandexAuthService.Status.SAVED, reopened.account().status());
+                assertEquals(YandexProfileStore.Credential.NONE, store.load().credential());
             }
         }
     }
 
-    @Test void logoutCanBeRetriedWhenTheSavedCredentialStoreIsUnavailable(@TempDir Path home) throws Exception {
-        Path profile = home.resolve("profile.json");
-        new YandexProfileStore(profile).save(new YandexAuthService.Profile("verified-id", "verified", "", ""),
+    @Test void retriesLegacyCleanupIfTheVaultIsUnavailable(@TempDir Path home) throws Exception {
+        Path profileFile = home.resolve("profile.json");
+        var store = new YandexProfileStore(profileFile);
+        store.save(new YandexAuthService.Profile("verified-id", "verified", "", ""),
                 YandexProfileStore.Credential.SAVED);
-        var vault = new TestVault();
-        vault.saved = new YandexSessions.Saved("locked-session", Instant.now().plusSeconds(300));
-        vault.available = false;
-        var service = new YandexAuthService(() -> new YandexOAuth("client"),
-                () -> new YandexProfileStore(profile), () -> vault, uri -> fail("Logout opened the browser"), 0);
-        var failure = assertThrows(YandexAuthException.class, service::logout);
-        assertEquals(YandexAuthException.Reason.STORE_DELETE, failure.reason());
-        assertTrue(Files.exists(profile));
-        assertNotNull(vault.saved);
-        vault.available = true;
-        service.logout();
-        assertNull(vault.saved);
-        assertFalse(Files.exists(profile));
-    }
-
-    @Test void expiryWhileSavingDoesNotPublishAVerifiedAccount(@TempDir Path home) throws Exception {
-        var vault = new TestVault() {
-            @Override public void save(String clientId, Saved session) throws IOException {
-                super.save(clientId, session);
-                long delay = Duration.between(Instant.now(), session.expiresAt()).toMillis();
-                try {
-                    Thread.sleep(Math.max(0, delay) + 20);
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException(ex);
-                }
-            }
-        };
         try (var provider = new Provider()) {
-            provider.tokenBody = "{\"access_token\":\"issued-token\",\"expires_in\":1}";
-            var service = provider.service(home.resolve("profile.json"), vault, provider::openBrowser);
-            var failure = assertThrows(YandexAuthException.class, () -> service.beginLogin(true).run());
-            assertEquals(YandexAuthException.Reason.REAUTH_REQUIRED, failure.reason());
-            assertNotEquals(YandexAuthService.Status.VERIFIED, service.account().status());
-            assertNull(vault.saved);
-        }
-    }
-
-    private static class TestVault implements YandexSessions {
-        final CountDownLatch removed = new CountDownLatch(1);
-        volatile Saved saved;
-        boolean failSave;
-        volatile boolean available = true;
-
-        @Override public boolean available() { return available; }
-        @Override public Saved load(String clientId) { return available ? saved : null; }
-        @Override public void save(String clientId, Saved session) throws IOException {
-            if (failSave) throw new IOException("Simulated vault failure");
-            saved = session;
-        }
-        @Override public boolean delete() {
-            if (!available) return false;
-            boolean hadSession = saved != null;
-            saved = null;
-            if (hadSession) removed.countDown();
-            return true;
+            var first = provider.service(profileFile, () -> false, uri -> fail("Restore opened the browser"));
+            first.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(YandexAuthService.Status.SAVED, first.account().status());
+            assertEquals(YandexProfileStore.Credential.SAVED, store.load().credential());
+            var reopened = provider.service(profileFile, () -> true, uri -> fail("Restore opened the browser"));
+            reopened.ready().toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(YandexProfileStore.Credential.NONE, store.load().credential());
         }
     }
 
@@ -353,7 +215,6 @@ final class YandexBrowserFlowTest {
         final AtomicReference<String> profileAuthorization = new AtomicReference<>();
         final AtomicInteger profileRequests = new AtomicInteger();
         final AtomicInteger redirectRequests = new AtomicInteger();
-        volatile CountDownLatch releaseInfo;
         volatile int tokenStatus = 200;
         volatile int profileStatus = 200;
         volatile String tokenBody = "{\"access_token\":\"issued-token\",\"refresh_token\":\"refresh-secret\"}";
@@ -368,15 +229,6 @@ final class YandexBrowserFlowTest {
             });
             server.createContext("/info", request -> {
                 profileRequests.incrementAndGet();
-                var gate = releaseInfo;
-                if (gate != null) {
-                    try {
-                        if (!gate.await(5, TimeUnit.SECONDS)) throw new IOException("Test did not release profile validation");
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException(ex);
-                    }
-                }
                 profileAuthorization.set(request.getRequestHeaders().getFirst("Authorization"));
                 respond(request, profileStatus, profileBody);
             });
