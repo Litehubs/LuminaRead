@@ -110,17 +110,25 @@ jobs:
           compression-level: 0
 
   installers:
-    name: Installer / ${{ matrix.type }}
+    name: Installer / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2022
+            platform: exe
             type: exe
           - os: ubuntu-22.04
+            platform: deb
             type: deb
+          - os: macos-15
+            platform: macos-arm64
+            type: dmg
+          - os: macos-15-intel
+            platform: macos-x64
+            type: dmg
 
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -141,33 +149,51 @@ jobs:
       - name: Build native installer
         shell: pwsh
         run: ./packaging/build.ps1 -Type '${{ matrix.type }}'
-      - name: Install and launch from an isolated profile
+      - name: Fetch the verified 2.1.0 upgrade baseline
+        shell: pwsh
+        env:
+          PACKAGE_TYPE: ${{ matrix.type }}
+        run: |
+          $file, $checksum = switch ($env:PACKAGE_TYPE) {
+            'exe' { 'LuminaRead-2.1.0-windows-x64.exe', '4b38f725ce16047d3cf3bdb6131eac9aac7bd35a40c908696ed7cee5a7fac84e' }
+            'deb' { 'LuminaRead-2.1.0-linux-amd64.deb', '63635c801414250305c1bcee48853ee33f7af6ec9268f90cc96929490b834487' }
+            'dmg' { 'LuminaRead.jar', '5c2fa88ec9c47e2bba4d8dbddbcada4315495fbe353e87b044c43839fc810970' }
+            default { throw 'No upgrade baseline for this package type' }
+          }
+          $baseline = Join-Path $env:RUNNER_TEMP $file
+          Invoke-WebRequest -Uri "https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/$file" -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne $checksum) {
+            throw "Upgrade baseline checksum mismatch: $file"
+          }
+          "BASELINE=$baseline" >> $env:GITHUB_ENV
+      - name: Upgrade the Windows installation from 2.1.0
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packaging/check-install.ps1 -PreviousInstaller $env:BASELINE -PreviousVersion '2.1.0'
+      - name: Install and launch from an isolated profile on Ubuntu
+        if: runner.os == 'Linux'
         shell: pwsh
         run: ./packaging/check-install.ps1
-      - name: Verify on Debian 12
+      - name: Upgrade from 2.1.0 on Debian 12
         if: runner.os == 'Linux'
         shell: bash
         run: |
           shopt -s nullglob
-          packages=("$PWD"/target/packaging/installers/*.deb)
+          packages=(target/packaging/installers/*.deb)
           test "${#packages[@]}" -eq 1
-          docker run --rm -e LC_ALL=C -e DEBIAN_FRONTEND=noninteractive \
-            -v "${packages[0]}:/tmp/LuminaRead.deb:ro" debian:12-slim bash -euc '
-            apt-get update -qq
-            apt-get install -y --no-install-recommends /tmp/LuminaRead.deb
-            profile=$(mktemp -d)
-            launcher=$(dpkg -L luminaread | grep "/bin/LuminaRead$")
-            grep -Fx "Exec=$launcher" /usr/share/applications/luminaread.desktop
-            JAVA_TOOL_OPTIONS="-Djava.awt.headless=true -Duser.home=$profile" "$launcher"
-            test -f "$profile/LuminaRead_Books/White_Nights_Demo.fb2"
-            test -f "$profile/LuminaRead_Books/LuminaRead_Guide.md"
-            apt-get remove -y luminaread
-            test ! -e /usr/share/applications/luminaread.desktop
-          '
+          bash packaging/check-install-linux.sh "$BASELINE" "${packages[0]}" target/test-classes
+      - name: Open the installed app with a 2.1.0 library on macOS
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(target/packaging/installers/*.dmg)
+          test "${#packages[@]}" -eq 1
+          bash packaging/check-install-mac.sh "$BASELINE" "${packages[0]}" target/test-classes
       - name: Upload verified installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: LuminaRead-${{ matrix.type }}
+          name: LuminaRead-${{ matrix.platform }}
           path: target/packaging/installers/*.${{ matrix.type }}
           if-no-files-found: error
           retention-days: 14
@@ -194,7 +220,10 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           cd release
-          sha256sum -- ./*.exe ./*.deb LuminaRead.jar > SHA256SUMS
+          version=${RELEASE_TAG#v}
+          assets=("LuminaRead-$version-windows-x64.exe" "LuminaRead-$version-linux-amd64.deb"
+                  "LuminaRead-$version-macos-arm64.dmg" "LuminaRead-$version-macos-x64.dmg" LuminaRead.jar)
+          sha256sum -- "${assets[@]}" > SHA256SUMS
           gh release create "$RELEASE_TAG" --verify-tag --draft --title "LuminaRead $RELEASE_TAG" \
-            --notes 'Windows x64: installer .exe. Ubuntu / Debian amd64: package .deb. Java is included in the installers. macOS and other systems: LuminaRead.jar with Java 17 or later.' \
-            ./*.exe ./*.deb LuminaRead.jar SHA256SUMS
+            --notes 'Windows x64: EXE. Ubuntu / Debian amd64: DEB. macOS: DMG for Apple Silicon (arm64) or Intel (x64). These packages include Java. The standalone LuminaRead.jar requires Java 17 or later.' \
+            "${assets[@]}" SHA256SUMS
