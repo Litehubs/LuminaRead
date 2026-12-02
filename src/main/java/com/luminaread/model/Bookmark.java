@@ -38,6 +38,21 @@ public class Bookmark implements Serializable {
         this.createdAt = System.currentTimeMillis();
     }
 
+    public Bookmark(Bookmark source) {
+        id = source.id;
+        bookId = source.bookId;
+        bookTitle = source.bookTitle;
+        chapterIndex = source.chapterIndex;
+        chapterTitle = source.chapterTitle;
+        pageIndex = source.pageIndex;
+        scrollOffset = source.scrollOffset;
+        textAnchor = source.textAnchor;
+        pdfPageAnchor = source.pdfPageAnchor;
+        label = source.label;
+        snippet = source.snippet;
+        createdAt = source.createdAt;
+    }
+
     public String getId() { return id; }
     public String getBookId() { return bookId; }
     public String getBookTitle() { return bookTitle; }

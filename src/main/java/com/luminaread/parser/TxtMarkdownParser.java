@@ -52,13 +52,18 @@ public class TxtMarkdownParser implements BookParser {
 
     @Override
     public BookContent parse(File file) throws Exception {
+        return parse(file, BookFormat.fromName(file));
+    }
+
+    BookContent parse(File file, String formatHint) throws Exception {
         byte[] bytes = BoundedInput.read(file.toPath(), 64 * 1024 * 1024);
         String rawText = CharsetDetector.decodeBytes(bytes);
-        String format = BookFormat.textFormat(bytes, BookFormat.fromName(file));
-        if (!"RTF".equals(format) && !BookText.hasTextCharacters(rawText)) {
+        String signature = BookFormat.textFormat(bytes, null);
+        if (!"RTF".equals(signature) && !BookText.hasTextCharacters(rawText)) {
             throw new IOException("Файл не содержит читаемого текста: " + file.getName());
         }
 
+        String format = signature == null ? formatHint : signature;
         BookContent content = new BookContent();
         content.setTitle(stripExt(file.getName()));
         content.setAuthor("Неизвестный автор");

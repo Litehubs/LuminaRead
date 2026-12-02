@@ -307,6 +307,17 @@ public class ReaderPanel extends JPanel {
 
         bookEditorPane = new JEditorPane() {
             @Override
+            protected boolean processKeyBinding(KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+                if (pressed && condition == WHEN_FOCUSED) {
+                    Object binding = getInputMap(condition).get(stroke);
+                    if (binding instanceof String action && (action.startsWith("caret-") || action.startsWith("selection-"))) {
+                        cancelScrollRestore();
+                    }
+                }
+                return super.processKeyBinding(stroke, event, condition, pressed);
+            }
+
+            @Override
             protected void paintComponent(Graphics g) {
                 if (g instanceof Graphics2D g2) {
                     ModernUiFactory.enableHighQualityRendering(g2);

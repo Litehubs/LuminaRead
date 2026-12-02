@@ -41,8 +41,8 @@ public final class LibraryBackup {
         this.library = library;
     }
 
-    record Source(String id, String path) {}
-    record Snapshot(List<Source> books, int bookmarks, int quotes) {}
+    private record Source(String id, String path) {}
+    private record Snapshot(List<Source> books, int bookmarks, int quotes) {}
 
     public record Summary(int books, int bookmarks, int quotes, int files) {}
 
@@ -58,6 +58,11 @@ public final class LibraryBackup {
 
     public Summary exportTo(Path destination, boolean includeBooks, BooleanSupplier cancelled, IntConsumer progress)
             throws IOException {
+        return exportTo(destination, includeBooks, library.getSettings(), cancelled, progress);
+    }
+
+    public Summary exportTo(Path destination, boolean includeBooks, ReaderSettings settings, BooleanSupplier cancelled,
+                            IntConsumer progress) throws IOException {
         checkCancelled(cancelled);
         Path target = destination.toAbsolutePath().normalize();
         if (Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -65,7 +70,7 @@ public final class LibraryBackup {
         }
         Path catalogFile = Files.createTempFile(library.profileDirectory(), ".backup-", ".bin");
         try {
-            Snapshot snapshot = library.snapshot(catalogFile);
+            Snapshot snapshot = writeSnapshot(catalogFile, settings, cancelled);
             Path temporary = Files.createTempFile(target.getParent(), ".luminaread-backup-", ".tmp");
             int included = 0;
             try {
@@ -93,6 +98,14 @@ public final class LibraryBackup {
         } finally {
             Files.deleteIfExists(catalogFile);
         }
+    }
+
+    private Snapshot writeSnapshot(Path catalogFile, ReaderSettings settings, BooleanSupplier cancelled) throws IOException {
+        PersistentState catalog = library.backupSnapshot(new ReaderSettings(settings));
+        validate(catalog);
+        library.writeCatalog(catalogFile, catalog, cancelled);
+        var books = catalog.books.stream().map(book -> new Source(book.getId(), book.getFilePath())).toList();
+        return new Snapshot(books, catalog.bookmarks.size(), catalog.highlights.size());
     }
 
     public Preview inspect(Path backup) throws IOException {
@@ -157,7 +170,7 @@ public final class LibraryBackup {
         Path catalogPath = Files.createTempFile(library.profileDirectory(), ".backup-", ".bin");
         try {
             extract(zip, catalogEntry, catalogPath, CATALOG_LIMIT, cancelled);
-            var catalog = LibraryStorageService.readBackupState(catalogPath);
+            var catalog = LibraryStorageService.readBackupState(catalogPath, cancelled);
             if (!validate(catalog).containsAll(files.keySet())) {
                 throw new IOException("В архиве есть файлы без записей в каталоге.");
             }
@@ -190,7 +203,7 @@ public final class LibraryBackup {
                 book.setFilePath(target.toString());
             }
             checkCancelled(cancelled);
-            library.stageRestore(catalog);
+            library.stageRestore(catalog, cancelled);
         } catch (IOException | RuntimeException ex) {
             try (var paths = Files.walk(root)) {
                 for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
@@ -314,7 +327,7 @@ public final class LibraryBackup {
         return total;
     }
 
-    private static void checkCancelled(BooleanSupplier cancelled) throws InterruptedIOException {
+    static void checkCancelled(BooleanSupplier cancelled) throws InterruptedIOException {
         if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) {
             throw new InterruptedIOException("Операция отменена.");
         }

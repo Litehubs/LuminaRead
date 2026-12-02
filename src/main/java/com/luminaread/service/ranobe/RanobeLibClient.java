@@ -1,21 +1,19 @@
 package com.luminaread.service.ranobe;
 
-import com.luminaread.util.HttpText;
-
 import com.luminaread.model.ranobe.RanobeChapter;
 import com.luminaread.model.ranobe.RanobeChapterContent;
 import com.luminaread.model.ranobe.RanobeItem;
 import com.luminaread.service.IMediaCacheService;
 import com.luminaread.service.MediaCacheService;
 import com.luminaread.util.HtmlSanitizer;
+import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -34,8 +32,7 @@ public class RanobeLibClient {
     private final String primaryApiUrl;
     private final String secondaryApiUrl;
     private final IMediaCacheService mediaCacheService;
-    private final int connectTimeoutMs;
-    private final int readTimeoutMs;
+    private final HttpText http;
 
     public RanobeLibClient() {
         this(API_PRIMARY, API_SECONDARY, MediaCacheService.getInstance(), 8000, 20000);
@@ -51,8 +48,8 @@ public class RanobeLibClient {
         this.primaryApiUrl = (primaryApiUrl != null && !primaryApiUrl.isEmpty()) ? primaryApiUrl : API_PRIMARY;
         this.secondaryApiUrl = (secondaryApiUrl != null && !secondaryApiUrl.isEmpty()) ? secondaryApiUrl : API_SECONDARY;
         this.mediaCacheService = mediaCacheService != null ? mediaCacheService : MediaCacheService.getInstance();
-        this.connectTimeoutMs = connectTimeoutMs > 0 ? connectTimeoutMs : 8000;
-        this.readTimeoutMs = readTimeoutMs > 0 ? readTimeoutMs : 20000;
+        http = new HttpText(HttpClient.Redirect.NORMAL, connectTimeoutMs > 0 ? connectTimeoutMs : 8000,
+                readTimeoutMs > 0 ? readTimeoutMs : 20000);
     }
 
     public List<RanobeItem> searchRanobe(String query) {
@@ -177,6 +174,8 @@ public class RanobeLibClient {
 
                 chapters.add(new RanobeChapter(chId, vol, num, chTitle, branchId, teamName));
             }
+        } catch (CancellationException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new IllegalStateException("Не удалось загрузить главы RanobeLib", ex);
         }
@@ -306,25 +305,16 @@ public class RanobeLibClient {
     public String executeGetWithFailover(String path) throws Exception {
         try {
             return executeGet(primaryApiUrl + path);
+        } catch (CancellationException | InterruptedException cancelled) {
+            throw cancelled;
         } catch (Exception e1) {
             return executeGet(secondaryApiUrl + path);
         }
     }
 
     public String executeGet(String urlStr) throws Exception {
-        URL url = URI.create(urlStr).toURL();
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("GET");
-        conn.setRequestProperty("User-Agent", BROWSER_UA);
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setRequestProperty("Referer", RANOBE_ORIGIN + "/");
-        conn.setRequestProperty("Origin", RANOBE_ORIGIN);
-        conn.setRequestProperty("Site-Id", "3");
-
-        conn.setConnectTimeout(connectTimeoutMs);
-        conn.setReadTimeout(readTimeoutMs);
-
-        return HttpText.read(conn);
+        return http.get(urlStr, "User-Agent", BROWSER_UA, "Referer", RANOBE_ORIGIN + "/",
+                "Origin", RANOBE_ORIGIN, "Site-Id", "3");
     }
 
     public static IMediaCacheService.CachedImageInfo cacheIllustration(String urlStr) {

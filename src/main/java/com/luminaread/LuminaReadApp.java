@@ -12,6 +12,8 @@ import com.luminaread.ui.ModernUiFactory;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.JOptionPane;
+import java.awt.Desktop;
+import java.awt.event.WindowEvent;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -70,6 +72,7 @@ public class LuminaReadApp {
         SwingUtilities.invokeLater(() -> {
             try {
                 MainWindow window = new MainWindow(storageService, catalogService, ttsService, dictionaryService);
+                routeSystemQuit(window);
                 window.setVisible(true);
                 if (startupFile != null && startupFile.isFile()) window.importBookFromSystem(startupFile);
             } catch (IllegalStateException | java.io.UncheckedIOException ex) {
@@ -77,6 +80,18 @@ public class LuminaReadApp {
                 showStartupError(ex);
             }
         });
+    }
+
+    private static void routeSystemQuit(MainWindow window) {
+        if (!Desktop.isDesktopSupported()) return;
+        Desktop desktop = Desktop.getDesktop();
+        if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+            desktop.setQuitHandler((event, response) -> {
+                // The window waits for background saves and stays open if one fails.
+                response.cancelQuit();
+                SwingUtilities.invokeLater(() -> window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING)));
+            });
+        }
     }
 
     private static void release(ProfileLock lock) {

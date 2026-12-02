@@ -1,5 +1,6 @@
 package com.luminaread.ui;
 
+import com.luminaread.model.ReaderSettings;
 import com.luminaread.service.LibraryBackup;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.util.WrapLayout;
@@ -94,9 +95,10 @@ final class BackupSection extends JPanel {
         Path target = selected.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")
                 ? selected : selected.resolveSibling(selected.getFileName() + ".zip");
         boolean files = includeBooks.isSelected();
+        var settings = new ReaderSettings(library.getSettings());
         run("Создаю резервную копию…", (cancelled, progress) -> {
             library.awaitWrites();
-            return backup.exportTo(target, files, cancelled, progress);
+            return backup.exportTo(target, files, settings, cancelled, progress);
         }, summary -> {
             String message = "Копия сохранена. Книг в каталоге: " + summary.books();
             if (files) message += ". Файлов в архиве: " + summary.files();

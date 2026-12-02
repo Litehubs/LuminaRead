@@ -7,11 +7,8 @@ import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
-import java.io.InterruptedIOException;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,6 +16,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 
 /**
  * Dedicated API client for Remanga (RU).
@@ -31,6 +29,7 @@ public class RemangaClient {
     private static final int MAX_FEED_PAGES = 50;
 
     private static final String USER_AGENT = "LuminaRead (+https://github.com/Litehubs/LuminaRead)";
+    private static final HttpText HTTP = new HttpText(HttpClient.Redirect.NEVER);
 
     public List<MangaItem> search(String query) {
         List<MangaItem> list = new ArrayList<>();
@@ -112,7 +111,7 @@ public class RemangaClient {
         int remainingPages = MAX_FEED_PAGES;
         for (String branch : branches) {
             for (int page = 1; ; page++) {
-                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                if (Thread.currentThread().isInterrupted()) throw new CancellationException();
                 if (remainingPages-- == 0) throw new IOException("Remanga вернул слишком много страниц глав");
                 String url = REM_API + "/titles/chapters/?branch_id=" + branch
                         + "&count=" + FEED_PAGE_SIZE + "&ordering=index&page=" + page;
@@ -219,15 +218,6 @@ public class RemangaClient {
     }
 
     private String httpGet(String urlStr) throws IOException {
-        URL url = URI.create(urlStr).toURL();
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("GET");
-        conn.setInstanceFollowRedirects(false);
-        conn.setRequestProperty("User-Agent", USER_AGENT);
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(20000);
-
-        return HttpText.read(conn);
+        return HTTP.get(urlStr, "User-Agent", USER_AGENT);
     }
 }

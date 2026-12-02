@@ -39,6 +39,20 @@ public class Highlight implements Serializable {
         this.createdAt = System.currentTimeMillis();
     }
 
+    public Highlight(Highlight source) {
+        id = source.id;
+        bookId = source.bookId;
+        bookTitle = source.bookTitle;
+        chapterIndex = source.chapterIndex;
+        chapterTitle = source.chapterTitle;
+        selectedText = source.selectedText;
+        textStart = source.textStart;
+        textEnd = source.textEnd;
+        note = source.note;
+        colorHex = source.colorHex;
+        createdAt = source.createdAt;
+    }
+
     public String getId() { return id; }
     public String getBookId() { return bookId; }
     public String getBookTitle() { return bookTitle; }

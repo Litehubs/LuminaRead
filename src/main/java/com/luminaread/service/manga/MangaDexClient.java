@@ -1,24 +1,21 @@
 package com.luminaread.service.manga;
 
-import com.luminaread.util.HttpText;
-
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.util.HtmlSanitizer;
+import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
-import java.io.InterruptedIOException;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 
 /**
  * Dedicated API client for MangaDex.
@@ -30,6 +27,7 @@ public class MangaDexClient {
     private static final int FEED_WINDOW = 10_000;
 
     private static final String USER_AGENT = "LuminaRead (+https://github.com/Litehubs/LuminaRead)";
+    private static final HttpText HTTP = new HttpText(HttpClient.Redirect.NEVER);
 
     public List<MangaItem> search(String query) {
         List<MangaItem> list = new ArrayList<>();
@@ -85,7 +83,7 @@ public class MangaDexClient {
         String url = "https://api.mangadex.org/manga/" + id
                 + "/feed?translatedLanguage[]=ru&translatedLanguage[]=en&order[chapter]=asc&includes[]=scanlation_group";
         for (int offset = 0; offset < FEED_WINDOW; ) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            if (Thread.currentThread().isInterrupted()) throw new CancellationException();
             int limit = Math.min(FEED_PAGE_SIZE, FEED_WINDOW - offset);
             Object root = Json.parse(response.get(url + "&limit=" + limit + "&offset=" + offset));
             if (!(root instanceof Map<?, ?> data) || !(data.get("data") instanceof List<?> page)
@@ -268,15 +266,6 @@ public class MangaDexClient {
     }
 
     private String httpGet(String urlStr) throws IOException {
-        URL url = URI.create(urlStr).toURL();
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("GET");
-        conn.setInstanceFollowRedirects(false);
-        conn.setRequestProperty("User-Agent", USER_AGENT);
-        conn.setRequestProperty("Accept", "application/json");
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(20000);
-
-        return HttpText.read(conn);
+        return HTTP.get(urlStr, "User-Agent", USER_AGENT);
     }
 }

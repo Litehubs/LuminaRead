@@ -20,6 +20,10 @@ public class OpdsCatalogConfig implements Serializable {
         catalogs.addAll(DEFAULT_CATALOGS);
     }
 
+    public OpdsCatalogConfig(OpdsCatalogConfig source) {
+        catalogs.addAll(source.getCustomOpdsCatalogs());
+    }
+
     public synchronized List<String> getCustomOpdsCatalogs() {
         return Collections.unmodifiableList(new ArrayList<>(catalogs));
     }
