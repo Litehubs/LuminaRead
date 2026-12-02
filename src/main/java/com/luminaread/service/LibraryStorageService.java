@@ -18,6 +18,8 @@ import com.luminaread.util.WeightedCache;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FilterInputStream;
+import java.io.FilterOutputStream;
 import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
@@ -41,6 +43,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 public class LibraryStorageService {
@@ -85,6 +88,7 @@ public class LibraryStorageService {
     private final Path booksDir;
     private final Path stateFile;
     private final Path pendingRestore;
+    private final Object restoreLock = new Object();
     private final long stateLimit;
     private final BookCopies copies;
     private final SettingsJsonRepository settingsJsonRepository = new SettingsJsonRepository();
@@ -226,22 +230,29 @@ public class LibraryStorageService {
     }
 
     private Object readState() throws IOException, ClassNotFoundException {
-        return readState(stateFile, stateLimit);
+        return readState(stateFile, stateLimit, () -> false);
     }
 
-    static PersistentState readBackupState(Path path) throws IOException {
+    static PersistentState readBackupState(Path path, BooleanSupplier cancelled) throws IOException {
         try {
-            if (readState(path, MAX_STATE_BYTES) instanceof PersistentState catalog) return catalog;
+            if (readState(path, MAX_STATE_BYTES, cancelled) instanceof PersistentState catalog) return catalog;
         } catch (ClassNotFoundException ex) {
             throw new IOException("Неизвестная версия библиотеки.", ex);
         }
         throw new IOException("Неизвестный формат библиотеки.");
     }
 
-    private static Object readState(Path path, long limit) throws IOException, ClassNotFoundException {
+    private static Object readState(Path path, long limit, BooleanSupplier cancelled)
+            throws IOException, ClassNotFoundException {
         try (var file = Files.newByteChannel(path)) {
             if (file.size() > limit) throw new IOException("Файл библиотеки слишком большой");
-            try (var input = new ObjectInputStream(new BufferedInputStream(Channels.newInputStream(file), 32768))) {
+            var checked = new FilterInputStream(Channels.newInputStream(file)) {
+                @Override public int read(byte[] data, int offset, int length) throws IOException {
+                    LibraryBackup.checkCancelled(cancelled);
+                    return in.read(data, offset, length);
+                }
+            };
+            try (var input = new ObjectInputStream(new BufferedInputStream(checked, 32768))) {
                 ObjectInputFilter filter = LibraryStorageService::filterState;
                 ObjectInputFilter existing = input.getObjectInputFilter();
                 input.setObjectInputFilter(existing == null ? filter : ObjectInputFilter.merge(filter, existing));
@@ -250,15 +261,18 @@ public class LibraryStorageService {
         }
     }
 
-    synchronized LibraryBackup.Snapshot snapshot(Path catalog) throws IOException {
-        PersistentState captured = copyCatalog();
-        LibraryBackup.validate(captured);
-        writeState(catalog, captured);
-        var books = captured.books.stream().map(book -> new LibraryBackup.Source(book.getId(), book.getFilePath())).toList();
-        return new LibraryBackup.Snapshot(books, captured.bookmarks.size(), captured.highlights.size());
+    synchronized PersistentState backupSnapshot(ReaderSettings settings) {
+        PersistentState captured = copyCatalog(settings);
+        for (Book book : captured.books) {
+            byte[] cover = book.getCoverImage();
+            if (cover != null) book.setCoverImage(cover.clone());
+        }
+        captured.bookmarks.replaceAll(Bookmark::new);
+        captured.highlights.replaceAll(Highlight::new);
+        return captured;
     }
 
-    private PersistentState copyCatalog() {
+    private PersistentState copyCatalog(ReaderSettings settings) {
         var copy = new PersistentState();
         Map<String, ProgressStore.Position> positions;
         synchronized (progress) {
@@ -273,19 +287,21 @@ public class LibraryStorageService {
         copy.collections.addAll(state.collections);
         copy.bookmarks.addAll(state.bookmarks);
         copy.highlights.addAll(state.highlights);
-        copy.settings = state.settings;
+        copy.settings = settings;
         copy.settingsEmbeddedAuthoritative = state.settingsEmbeddedAuthoritative;
         copy.progressGeneration = state.progressGeneration;
         return copy;
     }
 
-    synchronized void stageRestore(PersistentState restored) throws IOException {
-        if (Files.exists(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Восстановление уже запланировано. Перезапустите LuminaRead.");
+    void stageRestore(PersistentState restored, BooleanSupplier cancelled) throws IOException {
+        synchronized (restoreLock) {
+            if (Files.exists(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Восстановление уже запланировано. Перезапустите LuminaRead.");
+            }
+            restored.settingsEmbeddedAuthoritative = true;
+            restored.progressGeneration = java.util.UUID.randomUUID().toString();
+            writeCatalog(pendingRestore, restored, cancelled);
         }
-        restored.settingsEmbeddedAuthoritative = true;
-        restored.progressGeneration = java.util.UUID.randomUUID().toString();
-        writeState(pendingRestore, restored);
     }
 
     Path profileDirectory() {
@@ -299,7 +315,7 @@ public class LibraryStorageService {
     private PersistentState applyPendingRestore() {
         if (!Files.isRegularFile(pendingRestore, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
         try {
-            var restored = readBackupState(pendingRestore);
+            var restored = readBackupState(pendingRestore, () -> false);
             LibraryBackup.validate(restored);
             if (!ProgressStore.validId(restored.progressGeneration)) {
                 throw new IOException("Не найден новый каталог прогресса.");
@@ -320,10 +336,21 @@ public class LibraryStorageService {
     }
 
     private void writeState(Path target, PersistentState catalog) throws IOException {
+        writeCatalog(target, catalog, () -> false);
+    }
+
+    void writeCatalog(Path target, PersistentState catalog, BooleanSupplier cancelled) throws IOException {
         AtomicFile.write(target, stateLimit, output -> {
-            ObjectOutputStream stream = new ObjectOutputStream(new BufferedOutputStream(output, 32768));
+            var checked = new FilterOutputStream(output) {
+                @Override public void write(byte[] data, int offset, int length) throws IOException {
+                    LibraryBackup.checkCancelled(cancelled);
+                    out.write(data, offset, length);
+                }
+            };
+            var stream = new ObjectOutputStream(new BufferedOutputStream(checked, 32768));
             stream.writeObject(catalog);
             stream.flush();
+            LibraryBackup.checkCancelled(cancelled);
         });
     }
 
@@ -382,9 +409,10 @@ public class LibraryStorageService {
     public synchronized void saveState() {
         boolean previous = state.settingsEmbeddedAuthoritative;
         boolean saved = false;
+        ReaderSettings settings = new ReaderSettings(state.settings);
         state.settingsEmbeddedAuthoritative = true;
         try {
-            writeState(stateFile, copyCatalog());
+            writeState(stateFile, copyCatalog(settings));
             saved = true;
         } catch (IOException ex) {
             throw new UncheckedIOException("Не удалось сохранить библиотеку: " + stateFile, ex);
@@ -393,7 +421,7 @@ public class LibraryStorageService {
         }
         // The library is committed. The JSON copy serves export and legacy readers.
         try {
-            settingsJsonRepository.save(state.settings.getDisplayConfig(), state.settings.getOpdsConfig(),
+            settingsJsonRepository.save(settings.getDisplayConfig(), settings.getOpdsConfig(),
                     dataDir.resolve("settings.json"));
         } catch (UncheckedIOException | SecurityException ex) {
             java.util.logging.Logger.getLogger(LibraryStorageService.class.getName())

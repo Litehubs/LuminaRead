@@ -101,6 +101,8 @@ class BookImportTest {
         assertTrue(BookImport.supports(bare.toFile()));
         assertTrue(BookImport.supports(utf16.toFile()));
         assertFalse(BookImport.supports(image.toFile()));
+        assertEquals("HTML", BookParserRegistry.getInstance().read(renamed.toFile(), "MD").format());
+        assertEquals("PDF", BookParserRegistry.getInstance().read(pdf.toFile(), "MD").format());
         var result = new BookImport(new LibraryStorageService(home))
                 .fromFolder(folder, () -> false, ignored -> {});
         assertTrue(result.failures().isEmpty());
@@ -142,6 +144,9 @@ class BookImportTest {
         assertEquals(moved.toRealPath(), Path.of(restored.getFilePath()));
 
         assertTrue(ImageIO.write(new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB), "png", moved.toFile()));
+        assertThrows(IOException.class, () -> new LibraryStorageService(home).loadBookContent(restored));
+
+        Files.writeString(moved, "a".repeat(600) + "\u0000");
         assertThrows(IOException.class, () -> new LibraryStorageService(home).loadBookContent(restored));
     }
 

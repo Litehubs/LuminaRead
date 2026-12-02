@@ -2,12 +2,19 @@ package com.luminaread.service;
 
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
+import com.luminaread.model.ReaderSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -132,6 +139,66 @@ class LibraryBackupTest {
         }
     }
 
+    @Test void exportSerializesADetachedCatalogWithoutHoldingTheLibraryWriter() throws Exception {
+        var library = new LibraryStorageService(home.resolve("source"));
+        var file = Files.writeString(home.resolve("book.txt"), "A readable example.");
+        var book = library.importBookFile(file.toFile(), false);
+        book.setCoverImage(new byte[]{1, 2, 3});
+        var bookmark = new Bookmark(book.getId(), "Book", 0, "Chapter", 0, 10, "Bookmark", "");
+        var quote = new Highlight(book.getId(), "Book", 0, "Chapter", "Example", "Before export", null);
+        library.addBookmark(bookmark);
+        library.addHighlight(quote);
+        library.getSettings().setFontSize(26);
+        library.getSettings().setCharsPerPage(1800);
+        library.getSettings().addCustomOpdsCatalog("https://example.org/feed");
+        var settings = new ReaderSettings(library.getSettings());
+
+        Path archive = home.resolve("detached.zip");
+        var writing = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        var checks = new AtomicInteger();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var exported = executor.submit(() -> new LibraryBackup(library).exportTo(archive, false, settings, () -> {
+                if (checks.incrementAndGet() == 2) {
+                    writing.countDown();
+                    try {
+                        if (!resume.await(10, TimeUnit.SECONDS)) throw new AssertionError("Catalog writer was not released");
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        return true;
+                    }
+                }
+                return false;
+            }, ignored -> {}));
+            assertTrue(writing.await(5, TimeUnit.SECONDS));
+            assertFalse(exported.isDone());
+
+            library.writeAsync(() -> library.migrateBookmark(bookmark.getId(), 25)).get(5, TimeUnit.SECONDS);
+            assertEquals(25, bookmark.getTextOffset());
+            quote.setNote("After export");
+            book.getCoverImage()[0] = 99;
+            library.getSettings().setFontSize(30);
+            library.getSettings().getOpdsConfig().removeCatalog("https://example.org/feed");
+            resume.countDown();
+            assertEquals(new LibraryBackup.Summary(1, 1, 1, 0), exported.get(5, TimeUnit.SECONDS));
+        } finally {
+            resume.countDown();
+            executor.shutdownNow();
+        }
+
+        Path destination = home.resolve("restored");
+        var backup = new LibraryBackup(new LibraryStorageService(destination));
+        backup.stageRestore(archive, backup.inspect(archive));
+        var restored = new LibraryStorageService(destination);
+        assertArrayEquals(new byte[]{1, 2, 3}, restored.findBook(book.getId()).getCoverImage());
+        assertEquals(-1, restored.getBookmarks(book.getId()).get(0).getTextOffset());
+        assertEquals("Before export", restored.getHighlights(book.getId()).get(0).getNote());
+        assertEquals(26, restored.getSettings().getFontSize());
+        assertEquals(1800, restored.getSettings().getCharsPerPage());
+        assertTrue(restored.getSettings().getCustomOpdsCatalogs().contains("https://example.org/feed"));
+    }
+
     @Test void metadataOnlyCopyUsesRelocationForFilesMissingInTheNewProfile() throws Exception {
         var library = new LibraryStorageService(home.resolve("source"));
         var file = Files.writeString(home.resolve("book.txt"), "Book");
@@ -148,6 +215,36 @@ class LibraryBackupTest {
         assertThrows(BookFileMissingException.class, () -> restored.loadBookContent(entry));
         restored.relocateBook(entry, file);
         assertEquals(file.toRealPath(), Path.of(entry.getFilePath()));
+    }
+
+    @Test void cancellingRestoreDuringCatalogWriteCleansUpAndAllowsRetry() throws Exception {
+        var library = new LibraryStorageService(home.resolve("source"));
+        Path file = Files.writeString(home.resolve("book.txt"), "The book to restore.");
+        library.importBookFile(file.toFile(), false);
+        Path archive = home.resolve("restore.zip");
+        new LibraryBackup(library).exportTo(archive, true);
+
+        var destination = new LibraryStorageService(home.resolve("destination"));
+        var backup = new LibraryBackup(destination);
+        var preview = backup.inspect(archive);
+        assertThrows(InterruptedIOException.class, () -> backup.stageRestore(archive, preview, () -> {
+            try (var files = Files.list(destination.profileDirectory())) {
+                return files.anyMatch(path -> path.getFileName().toString().startsWith(".luminaread-"));
+            } catch (IOException ex) {
+                throw new UncheckedIOException(ex);
+            }
+        }));
+        assertFalse(Files.exists(destination.profileDirectory().resolve("library-restore.bin")));
+        try (var files = Files.list(destination.getBooksDir())) {
+            assertEquals(0L, files.count());
+        }
+
+        backup.stageRestore(archive, preview);
+        assertThrows(IOException.class, () -> backup.stageRestore(archive, preview));
+        try (var files = Files.list(destination.getBooksDir())) {
+            assertEquals(1L, files.count());
+        }
+        assertEquals(1, new LibraryStorageService(home.resolve("destination")).getAllBooks().size());
     }
 
     @Test void mismatchedPreviewAndInvalidArchiveDoNotStageAReplacement() throws Exception {

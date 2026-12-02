@@ -9,10 +9,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JScrollPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -105,7 +110,8 @@ class ReaderPositionTest {
                 reopenedStorage.awaitWrites();
                 require(new LibraryStorageService().getBookmarks(reopened.getId()).get(0).getTextOffset() > 0,
                         "Opening a legacy bookmark must save its text anchor");
-                verifyScrollWinsOverIndex(readers[1], reopenedStorage, reopened, scrollField);
+                verifyScrollWinsOverIndex(readers[1], reopenedStorage, reopened, scrollField, false);
+                verifyScrollWinsOverIndex(readers[1], reopenedStorage, reopened, scrollField, true);
                 verifyOpeningKeepsCheckpoint(readers[1], reopenedStorage, reopened);
             } finally {
                 SwingUtilities.invokeAndWait(() -> {
@@ -116,21 +122,25 @@ class ReaderPositionTest {
 
         private static void verifyOpeningKeepsCheckpoint(ReaderPanel reader, LibraryStorageService storage, Book book)
                 throws Exception {
+            int[] checkpoint = new int[3];
             SwingUtilities.invokeAndWait(() -> {
                 reader.disposeResources();
+                checkpoint[0] = book.getCurrentChapterIndex();
+                checkpoint[1] = book.getCurrentPageInChapter();
+                checkpoint[2] = book.getScrollOffset();
                 book.setCurrentChapterIndex(3);
                 book.setCurrentPageInChapter(4);
                 storage.markOpened(book);
             });
             storage.flushProgress();
             Book saved = new LibraryStorageService().findBook(book.getId());
-            require(saved.getCurrentChapterIndex() == 0 && saved.getCurrentPageInChapter() == 1
-                    && saved.getScrollOffset() == 100, "Opening saved a partially changed position");
+            require(saved.getCurrentChapterIndex() == checkpoint[0] && saved.getCurrentPageInChapter() == checkpoint[1]
+                    && saved.getScrollOffset() == checkpoint[2], "Opening saved a partially changed position");
             require(saved.getLastOpenedTimestamp() == book.getLastOpenedTimestamp(), "Last-opened time was lost");
         }
 
         private static void verifyScrollWinsOverIndex(ReaderPanel reader, LibraryStorageService storage, Book book,
-                                                       Field scrollField) throws Exception {
+                                                       Field scrollField, boolean keyboard) throws Exception {
             var openPosition = ReaderPanel.class.getDeclaredMethod("goToPosition", ReadingPosition.class, String.class);
             openPosition.setAccessible(true);
             var anchorsField = ReaderPanel.class.getDeclaredField("anchors");
@@ -139,10 +149,10 @@ class ReaderPositionTest {
             pageField.setAccessible(true);
             SwingUtilities.invokeAndWait(() -> {
                 storage.getSettings().setReadingMode(ReaderSettings.ReadingMode.PAGED);
-                storage.getSettings().setCharsPerPage(2800);
+                storage.getSettings().setCharsPerPage(keyboard ? 2800 : 3000);
                 try {
                     // This saved offset points into the first page once the new pagination is indexed.
-                    openPosition.invoke(reader, new ReadingPosition(0, 1, 0, 30, null), null);
+                    openPosition.invoke(reader, new ReadingPosition(0, 1, keyboard ? 999_999 : 0, 30, null), null);
                 } catch (ReflectiveOperationException ex) {
                     throw new AssertionError(ex);
                 }
@@ -151,9 +161,13 @@ class ReaderPositionTest {
                 require(!((ReaderAnchors) read(anchorsField, reader)).isReady() && read(pageField, reader).equals(1),
                         "Expected an approximate position before the chapter index is ready");
                 require(bar.getMaximum() - bar.getVisibleAmount() >= 100, "Fixture must be scrollable");
-                bar.setValueIsAdjusting(true);
-                bar.setValue(100);
-                bar.setValueIsAdjusting(false);
+                if (keyboard) {
+                    pressSelectToEnd((JEditorPane) scroll(reader, scrollField).getViewport().getView());
+                } else {
+                    bar.setValueIsAdjusting(true);
+                    bar.setValue(100);
+                    bar.setValueIsAdjusting(false);
+                }
             });
 
             var ready = new boolean[1];
@@ -163,8 +177,15 @@ class ReaderPositionTest {
                     ready[0] = ((ReaderAnchors) read(anchorsField, reader)).isReady();
                     if (ready[0]) {
                         require(read(pageField, reader).equals(1), "Indexing moved the reader to the old page");
-                        require(scroll(reader, scrollField).getVerticalScrollBar().getValue() == 100,
-                                "Indexing moved the viewport after manual scroll");
+                        if (keyboard) {
+                            var editor = (JEditorPane) scroll(reader, scrollField).getViewport().getView();
+                            require(editor.getSelectionEnd() == editor.getDocument().getLength()
+                                    && editor.getSelectionEnd() > editor.getSelectionStart(),
+                                    "Indexing cleared the keyboard selection");
+                        } else {
+                            require(scroll(reader, scrollField).getVerticalScrollBar().getValue() == 100,
+                                    "Indexing moved the viewport after manual scroll");
+                        }
                         require(book.getTextOffset() > 30, "The new scroll position was not captured");
                     }
                 });
@@ -172,6 +193,20 @@ class ReaderPositionTest {
                 Thread.sleep(20);
             }
             throw new AssertionError("Chapter index did not finish");
+        }
+
+        private static void pressSelectToEnd(JEditorPane editor) {
+            var key = new KeyEvent(editor, KeyEvent.KEY_PRESSED, System.currentTimeMillis(),
+                    InputEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK, KeyEvent.VK_END, KeyEvent.CHAR_UNDEFINED);
+            try {
+                var dispatch = editor.getClass().getDeclaredMethod("processKeyBinding",
+                        KeyStroke.class, KeyEvent.class, int.class, boolean.class);
+                dispatch.setAccessible(true);
+                require((boolean) dispatch.invoke(editor, KeyStroke.getKeyStrokeForEvent(key), key,
+                        JComponent.WHEN_FOCUSED, true), "Ctrl+Shift+End was not handled by the editor");
+            } catch (ReflectiveOperationException ex) {
+                throw new AssertionError(ex);
+            }
         }
 
         private static ReaderPanel createReader(LibraryStorageService storage) {

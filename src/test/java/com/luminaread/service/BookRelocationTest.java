@@ -4,6 +4,8 @@ import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -52,6 +54,30 @@ class BookRelocationTest {
         assertEquals(quote.getId(), reopened.getHighlights(id).get(0).getId());
         assertEquals(17, reopened.getHighlights(id).get(0).getTextEnd());
         assertTrue(reopened.loadBookContent(restored).getChapters().get(0).getPlainText().contains("A saved quotation."));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"renamed", "renamed.txt", "renamed.data"})
+    void keepsMarkdownFormattingAndProgressWhenTheSuffixChanges(String replacementName) throws Exception {
+        var library = new LibraryStorageService(home);
+        Path original = Files.writeString(home.resolve("book.md"), "# A book\n\n> A saved quotation.");
+        var book = library.importBookFile(original.toFile(), false);
+        String rendered = library.loadBookContent(book).getChapters().get(0).getHtmlContent();
+        assertTrue(rendered.contains("<blockquote>"));
+        book.setTextOffset(8);
+        library.saveProgress(book);
+        library.flushProgress();
+
+        Path moved = Files.move(original, home.resolve(replacementName));
+        library.relocateBook(book, moved);
+
+        var reopened = new LibraryStorageService(home);
+        var restored = reopened.getAllBooks().get(0);
+        assertEquals(book.getId(), restored.getId());
+        assertEquals(moved.toRealPath(), Path.of(restored.getFilePath()));
+        assertEquals("MD", restored.getFormat());
+        assertEquals(8, restored.getTextOffset());
+        assertEquals(rendered, reopened.loadBookContent(restored).getChapters().get(0).getHtmlContent());
     }
 
     @Test void rejectsAnAvailableOriginalAndUnsuitableCandidates() throws Exception {

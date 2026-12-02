@@ -4,7 +4,6 @@ import com.luminaread.config.OpdsCatalogConfig;
 import com.luminaread.config.ReaderDisplayConfig;
 
 import java.io.Serializable;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -50,10 +49,19 @@ public class ReaderSettings implements Serializable {
         }
     }
 
-    private final ReaderDisplayConfig displayConfig = new ReaderDisplayConfig();
-    private final OpdsCatalogConfig opdsConfig = new OpdsCatalogConfig();
+    private final ReaderDisplayConfig displayConfig;
+    private final OpdsCatalogConfig opdsConfig;
 
-    public ReaderSettings() {}
+    public ReaderSettings() {
+        displayConfig = new ReaderDisplayConfig();
+        opdsConfig = new OpdsCatalogConfig();
+    }
+
+    /** Capture on the UI thread when settings are edited there. */
+    public ReaderSettings(ReaderSettings source) {
+        displayConfig = new ReaderDisplayConfig(source.displayConfig);
+        opdsConfig = new OpdsCatalogConfig(source.opdsConfig);
+    }
 
     public ReaderDisplayConfig getDisplayConfig() { return displayConfig; }
     public OpdsCatalogConfig getOpdsConfig() { return opdsConfig; }

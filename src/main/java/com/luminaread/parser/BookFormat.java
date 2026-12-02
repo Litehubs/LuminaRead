@@ -21,7 +21,7 @@ final class BookFormat {
 
     private BookFormat() {}
 
-    static String detect(File file) {
+    static String detect(File file, String savedFormat) {
         String suffix = fromName(file);
         if (!file.isFile()) return suffix;
         try {
@@ -34,8 +34,9 @@ final class BookFormat {
                 if (zipHeader(header)) return archiveFormat(file, suffix);
             }
             if (header.length > 0) {
+                String hint = savedFormat == null ? null : savedFormat.toUpperCase(Locale.ROOT);
                 String textSuffix = file.getName().indexOf('.') < 0 ? "TXT" : suffix;
-                String format = textFormat(header, textSuffix);
+                String format = textFormat(header, isTextSuffix(hint) ? hint : textSuffix);
                 if (format != null) return format;
             }
         } catch (IOException ex) {
@@ -44,7 +45,7 @@ final class BookFormat {
         return isTextSuffix(suffix) ? null : suffix;
     }
 
-    static String textFormat(byte[] bytes, String suffix) {
+    static String textFormat(byte[] bytes, String fallback) {
         byte[] header = bytes.length <= HEADER_BYTES ? bytes : Arrays.copyOf(bytes, HEADER_BYTES);
         String text = CharsetDetector.decodeBytes(header);
         if (text.startsWith("{\\rtf1")) return "RTF";
@@ -54,7 +55,7 @@ final class BookFormat {
         while (prolog.region(offset, text.length()).lookingAt()) offset = prolog.end();
         var root = ROOT.matcher(text).region(offset, text.length());
         if (root.lookingAt()) return root.group(1).equalsIgnoreCase("fictionbook") ? "FB2" : "HTML";
-        return suffix;
+        return fallback;
     }
 
     private static boolean isTextSuffix(String suffix) {

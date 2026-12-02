@@ -1,19 +1,17 @@
 package com.luminaread.service.manga;
 
-import com.luminaread.util.HttpText;
-
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.util.HtmlSanitizer;
+import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
-import java.net.HttpURLConnection;
-import java.net.URI;
-import java.net.URL;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -25,6 +23,7 @@ public class MangaLibClient {
 
     private static final String BROWSER_UA =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+    private static final HttpText HTTP = new HttpText(HttpClient.Redirect.NORMAL);
 
     private final List<String> knownImageServers = new CopyOnWriteArrayList<>(Arrays.asList(
             "https://img3.cdnrulib.link",
@@ -117,7 +116,6 @@ public class MangaLibClient {
         List<MangaChapter> chapters = new ArrayList<>();
         if (slugUrl == null || slugUrl.isBlank()) return chapters;
         try {
-            ensureServersDiscovered();
             String json = httpGetWithFailover("/manga/" + slashEncode(slugUrl) + "/chapters", true);
             Object root = Json.parse(json);
             if (!(root instanceof Map) || !(((Map<?, ?>) root).get("data") instanceof List))
@@ -139,6 +137,8 @@ public class MangaLibClient {
                     }
                 }
             }
+        } catch (CancellationException ex) {
+            throw ex;
         } catch (Exception ex) {
             throw new IllegalStateException("Не удалось загрузить главы MangaLib", ex);
         }
@@ -253,32 +253,19 @@ public class MangaLibClient {
     private String httpGetWithFailover(String path, boolean siteScoped) throws IOException {
         String primaryUrl = MGL_API_PRIMARY + path;
         try {
-            return executeGet(primaryUrl, MGL_ORIGIN, siteScoped ? "1" : null);
-        } catch (Exception exPrimary) {
+            return executeGet(primaryUrl, siteScoped);
+        } catch (IOException exPrimary) {
             String secondaryUrl = MGL_API_SECONDARY + path;
-            return executeGet(secondaryUrl, MGL_ORIGIN, siteScoped ? "1" : null);
+            return executeGet(secondaryUrl, siteScoped);
         }
     }
 
-    private String executeGet(String urlStr, String originReferer, String siteId) throws IOException {
-        URL url = URI.create(urlStr).toURL();
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setRequestMethod("GET");
-        conn.setRequestProperty("User-Agent", BROWSER_UA);
-        conn.setRequestProperty("Accept", "application/json");
-
-        if (originReferer != null && !originReferer.isEmpty()) {
-            conn.setRequestProperty("Referer", originReferer + "/");
-            conn.setRequestProperty("Origin", originReferer);
+    private String executeGet(String urlStr, boolean siteScoped) throws IOException {
+        if (siteScoped) {
+            return HTTP.get(urlStr, "User-Agent", BROWSER_UA, "Referer", MGL_ORIGIN + "/",
+                    "Origin", MGL_ORIGIN, "Site-Id", "1");
         }
-        if (siteId != null && !siteId.isEmpty()) {
-            conn.setRequestProperty("Site-Id", siteId);
-        }
-
-        conn.setConnectTimeout(8000);
-        conn.setReadTimeout(20000);
-
-        return HttpText.read(conn);
+        return HTTP.get(urlStr, "User-Agent", BROWSER_UA, "Referer", MGL_ORIGIN + "/", "Origin", MGL_ORIGIN);
     }
 
     private static String extractCover(Object coverObj) {

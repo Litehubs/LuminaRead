@@ -17,7 +17,7 @@ public class BookParserRegistry {
     private static final BookParserRegistry INSTANCE = new BookParserRegistry();
 
     private final List<BookParser> parsers = new CopyOnWriteArrayList<>();
-    private final BookParser textParser = new TxtMarkdownParser();
+    private final TxtMarkdownParser textParser = new TxtMarkdownParser();
     private volatile BookParser fallbackParser = textParser;
 
     public BookParserRegistry() {
@@ -129,8 +129,12 @@ public class BookParserRegistry {
      * @return recognized format label or "UNKNOWN"
      */
     public String detectFormatLabel(File file) {
+        return detectFormatLabel(file, null);
+    }
+
+    private String detectFormatLabel(File file, String savedFormat) {
         if (file != null) {
-            String format = BookFormat.detect(file);
+            String format = BookFormat.detect(file, savedFormat);
             if (format != null) return format;
             for (BookParser parser : parsers) {
                 if (parser != textParser && parser.supports(file, null)) return parser.getSupportedFormat();
@@ -163,22 +167,24 @@ public class BookParserRegistry {
         return read(file, null);
     }
 
-    /** Keeps older catalog entries readable when their text file has an unusual suffix. */
+    /** Preserves the saved text format when the content has no more specific signature. */
     public Parsed read(File file, String savedFormat) throws Exception {
-        String format = detectFormatLabel(file);
-        if (UNKNOWN.equals(format) && "TXT".equalsIgnoreCase(savedFormat)) {
-            return new Parsed("TXT", textParser.parse(file));
-        }
+        String format = detectFormatLabel(file, savedFormat);
         BookParser fallback = fallbackParser;
         BookParser alternative = fallback != textParser || textParser.supports(null, format) ? fallback : null;
         BookParser parser = UNKNOWN.equals(format) ? alternative : findParser(file, format).orElse(alternative);
         if (parser == null) throw new IOException("Формат файла не поддерживается: " + file);
 
-        BookContent content = parser.parse(file);
+        BookContent content = parse(parser, file, format);
         if (content.getChapters().isEmpty() && alternative != null && parser != alternative) {
-            BookContent fallbackContent = alternative.parse(file);
+            BookContent fallbackContent = parse(alternative, file, format);
             if (!fallbackContent.getChapters().isEmpty()) content = fallbackContent;
         }
         return new Parsed(format, content);
+    }
+
+    private BookContent parse(BookParser parser, File file, String format) throws Exception {
+        if (parser == textParser) return textParser.parse(file, format);
+        return parser.parse(file);
     }
 }

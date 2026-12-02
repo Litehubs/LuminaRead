@@ -70,6 +70,27 @@ public class ReaderDisplayConfig implements Serializable {
 
     public ReaderDisplayConfig() {}
 
+    public ReaderDisplayConfig(ReaderDisplayConfig source) {
+        themeId = source.themeId;
+        fontFamily = source.fontFamily;
+        fontSize = source.fontSize;
+        lineHeight = source.lineHeight;
+        paragraphSpacingPx = source.paragraphSpacingPx;
+        horizontalMarginPx = source.horizontalMarginPx;
+        verticalMarginPx = source.verticalMarginPx;
+        textAlignment = source.textAlignment;
+        readingMode = source.readingMode;
+        twoColumnSpread = source.twoColumnSpread;
+        charsPerPage = source.charsPerPage;
+        dimmerOpacity = source.dimmerOpacity;
+        warmEyeCareFilter = source.warmEyeCareFilter;
+        autoScrollSpeed = source.autoScrollSpeed;
+        ttsRateWpm = source.ttsRateWpm;
+        tapZonesEnabled = source.tapZonesEnabled;
+        showStatusBarInReader = source.showStatusBarInReader;
+        reduceMotion = source.reduceMotion;
+    }
+
     private static int clamp(int value, int min, int max) {
         return Math.max(min, Math.min(max, value));
     }
