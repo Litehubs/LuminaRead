@@ -5,10 +5,12 @@ import com.luminaread.util.WeightedCache;
 
 import javax.swing.BorderFactory;
 import javax.swing.JComboBox;
+import javax.swing.JCheckBox;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.JTextField;
@@ -53,6 +55,14 @@ public final class ModernUiFactory {
 
     static void styleSlider(JSlider slider, ThemePalette theme) {
         ControlStyle.slider(slider, theme);
+    }
+
+    static void styleCheckBox(JCheckBox check, ThemePalette theme) {
+        ControlStyle.choice(check, theme);
+    }
+
+    static void styleRadioButton(JRadioButton radio, ThemePalette theme) {
+        ControlStyle.choice(radio, theme);
     }
 
     private static final WeightedCache<CoverSize, Cover> COVER_CACHE = new WeightedCache<>(256, 8L * 1024 * 1024);
@@ -186,8 +196,8 @@ public final class ModernUiFactory {
         field.setSelectedTextColor(theme.getTextOnAccent());
         field.setDisabledTextColor(theme.getTextSecondary());
         field.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(theme.getControlBorder(), 1, true),
-                BorderFactory.createEmptyBorder(6, 10, 6, 10)
+                FocusCue.border(theme.getControlBorder(), theme.getTextPrimary()),
+                BorderFactory.createEmptyBorder(5, 9, 5, 9)
         ));
     }
 

@@ -9,6 +9,7 @@ import com.luminaread.service.OnlineCatalogService.SearchResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import javax.swing.*;
+import java.awt.Color;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -42,11 +43,22 @@ class OnlineCatalogPanelTest {
             release.countDown();
             Thread.sleep(200);
             SwingUtilities.invokeAndWait(() -> assertTrue(text(statusField, panel[0]).contains("Книги не найдены")));
-            var book = new OnlineBookItem("Available book", "Author", "", "en", "Working");
+            var book = new OnlineBookItem("Available book", "Author", "Description", "en", "Working");
+            book.addDownloadLink("FB2", "https://example.com/book.fb2");
             SwingUtilities.invokeAndWait(() -> invoke(method, panel[0],
                     () -> new SearchResult(List.of(book), List.of("Offline source"))));
             await(() -> text(statusField, panel[0]).equals("Найдено книг для скачивания: 1 · Не удалось загрузить: Offline source"));
-            SwingUtilities.invokeAndWait(() -> assertTrue(MangaSearchRaceTest.Probe.labelExists(panel[0], "Available book")));
+            SwingUtilities.invokeAndWait(() -> {
+                assertTrue(MangaSearchRaceTest.Probe.labelExists(panel[0], "Available book"));
+                JButton download = MangaDetailsRaceTest.Probe.findButton(panel[0], "Скачать FB2");
+                assertNotNull(download);
+                assertEquals("Скачать FB2 — Available book", download.getAccessibleContext().getAccessibleName());
+                for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                    panel[0].applyTheme(theme);
+                    assertSame(download, MangaDetailsRaceTest.Probe.findButton(panel[0], "Скачать FB2"));
+                    assertReadable(download.getForeground(), download.getBackground());
+                }
+            });
 
             SwingUtilities.invokeAndWait(() -> invoke(method, panel[0], () -> {
                 throw new IllegalStateException("offline");
@@ -132,6 +144,11 @@ class OnlineCatalogPanelTest {
     }
     private static String text(java.lang.reflect.Field field, Object target) {
         try { return ((JLabel) field.get(target)).getText(); } catch (IllegalAccessException ex) { throw new RuntimeException(ex); }
+    }
+
+    private static void assertReadable(Color foreground, Color background) {
+        assertTrue(UiColors.contrast(foreground, background) >= 4.5,
+                () -> "Insufficient contrast: " + foreground + " on " + background);
     }
     private static void await(java.util.function.BooleanSupplier condition) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

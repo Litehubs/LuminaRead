@@ -83,10 +83,9 @@ final class AuthDialog extends JDialog {
         panel.add(hint);
         panel.add(Box.createVerticalStrut(8));
 
-        remember.setOpaque(false);
-        remember.setForeground(theme.getTextPrimary());
+        ModernUiFactory.styleCheckBox(remember, theme);
         remember.getAccessibleContext().setAccessibleDescription(
-                "Позволяет восстановить вход из системного хранилища при следующем запуске.");
+                "Сохраняет сведения о профиле. После перезапуска подтвердите вход в браузере.");
         panel.add(remember);
         panel.add(signIn);
         panel.add(signOut);

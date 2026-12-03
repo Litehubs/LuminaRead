@@ -50,6 +50,7 @@ import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -263,8 +264,6 @@ public class ReaderPanel extends JPanel {
         });
 
         eyeCareCheckbox = new JCheckBox("Защита глаз", settings.isWarmEyeCareFilter());
-        eyeCareCheckbox.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        eyeCareCheckbox.setOpaque(false);
         eyeCareCheckbox.addActionListener(e -> {
             storageService.getSettings().setWarmEyeCareFilter(eyeCareCheckbox.isSelected());
             UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить настройку чтения.", storageService::saveState);
@@ -294,6 +293,8 @@ public class ReaderPanel extends JPanel {
         tocList = new JList<>(tocListModel);
         tocList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         tocList.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        tocList.getAccessibleContext().setAccessibleName("Оглавление книги");
+        tocList.setCellRenderer(new ThemedListCellRenderer());
         tocList.addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting() && tocList.getSelectedIndex() >= 0) {
                 int selectedIdx = tocList.getSelectedIndex();
@@ -346,7 +347,7 @@ public class ReaderPanel extends JPanel {
                 super.processMouseWheelEvent(event);
             }
         });
-        editorScrollPane.setBorder(BorderFactory.createEmptyBorder());
+        FocusCue.follow(bookEditorPane, editorScrollPane);
         SmoothScrollUtil.onWheelBoundary(editorScrollPane, this::scrollToAdjacentChapter);
 
         editorScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -395,15 +396,18 @@ public class ReaderPanel extends JPanel {
                 super.paint(g);
                 ReaderSettings s = storageService.getSettings();
                 if (s.isWarmEyeCareFilter() || s.getDimmerOpacity() > 0.01) {
+                    var viewport = editorScrollPane.getViewport();
+                    Rectangle page = pdfView ? pdfViewer.pageViewportBounds(this)
+                            : SwingUtilities.convertRectangle(viewport.getParent(), viewport.getBounds(), this);
                     Graphics2D g2 = (Graphics2D) g.create();
                     if (s.isWarmEyeCareFilter()) {
                         g2.setColor(new Color(255, 190, 95, 34));
-                        g2.fillRect(0, 0, getWidth(), getHeight());
+                        g2.fill(page);
                     }
                     if (s.getDimmerOpacity() > 0.01) {
                         int alpha = (int) Math.round(Math.min(0.75, s.getDimmerOpacity()) * 255);
                         g2.setColor(new Color(0, 0, 0, alpha));
-                        g2.fillRect(0, 0, getWidth(), getHeight());
+                        g2.fill(page);
                     }
                     g2.dispose();
                 }
@@ -1560,17 +1564,23 @@ public class ReaderPanel extends JPanel {
         applyToolbarTheme(primaryBar, theme);
         applyToolbarTheme(secondaryBar, theme);
         ModernUiFactory.styleSlider(brightnessSlider, theme);
+        ModernUiFactory.styleCheckBox(eyeCareCheckbox, theme);
         mainSplitPane.setBackground(theme.getSurface());
         readerCanvasWrapper.setBackground(theme.getBackground());
         readerPages.setBackground(theme.getBackground());
         pageSurface.setBackground(theme.getBackground());
         bookEditorPane.setBackground(theme.getCardBackground());
         bookEditorPane.setForeground(theme.getTextPrimary());
+        bookEditorPane.setCaretColor(theme.getTextPrimary());
         bookEditorPane.setSelectionColor(theme.getAccent());
         bookEditorPane.setSelectedTextColor(theme.getTextOnAccent());
+        editorScrollPane.setBackground(theme.getCardBackground());
+        editorScrollPane.setBorder(FocusCue.border(null, theme.getTextPrimary(), bookEditorPane));
         editorScrollPane.getViewport().setBackground(theme.getCardBackground());
+        ModernUiFactory.styleScrollPane(editorScrollPane, theme);
         tocScrollPane.setBackground(theme.getSurface());
         tocScrollPane.getViewport().setBackground(theme.getSurface());
+        ModernUiFactory.styleScrollPane(tocScrollPane, theme);
         tocScrollPane.setBorder(BorderFactory.createTitledBorder(
                 BorderFactory.createMatteBorder(0, 0, 0, 1, theme.getBorder()),
                 "Оглавление книги", javax.swing.border.TitledBorder.LEADING, javax.swing.border.TitledBorder.TOP,

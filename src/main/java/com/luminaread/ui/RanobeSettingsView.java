@@ -30,9 +30,7 @@ final class RanobeSettingsView {
         ButtonGroup bgMode = new ButtonGroup();
         bgMode.add(rbScroll); bgMode.add(rbPaged);
         for (JRadioButton rb : new JRadioButton[]{rbScroll, rbPaged}) {
-            rb.setOpaque(false);
-            rb.setForeground(theme.getTextPrimary());
-            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            ModernUiFactory.styleRadioButton(rb, theme);
         }
         rbScroll.addActionListener(e -> { actions.mode().accept(RanobePanel.MODE_SCROLL); });
         rbPaged.addActionListener(e -> { actions.mode().accept(RanobePanel.MODE_PAGED); });
@@ -43,6 +41,7 @@ final class RanobeSettingsView {
         fontLbl.setForeground(theme.getTextPrimary());
 
         JSlider fontSlider = new JSlider(12, 36, state.fontSize());
+        fontLbl.setLabelFor(fontSlider);
         ModernUiFactory.styleSlider(fontSlider, theme);
         fontSlider.setMaximumSize(new Dimension(460, 30));
         fontSlider.addChangeListener(e -> {
@@ -54,6 +53,7 @@ final class RanobeSettingsView {
         JComboBox<String> fontCombo = new JComboBox<>(new String[]{
                 "Georgia", "Palatino", "Times New Roman", "Verdana", "Trebuchet MS", "Monospaced"
         });
+        fontCombo.getAccessibleContext().setAccessibleName("Шрифт текста");
         fontCombo.setSelectedItem(state.fontFamily());
         ModernUiFactory.styleComboBox(fontCombo, theme);
         fontCombo.setMaximumSize(new Dimension(200, 28));
@@ -66,6 +66,7 @@ final class RanobeSettingsView {
         widthLbl.setForeground(theme.getTextPrimary());
 
         JSlider widthSlider = new JSlider(500, 1600, state.textBlockWidth());
+        widthLbl.setLabelFor(widthSlider);
         ModernUiFactory.styleSlider(widthSlider, theme);
         widthSlider.setMaximumSize(new Dimension(460, 30));
         widthSlider.addChangeListener(e -> {
@@ -91,6 +92,7 @@ final class RanobeSettingsView {
         speedLbl.setForeground(theme.getTextPrimary());
 
         JSlider speedSlider = new JSlider(10, 180, state.autoScrollSpeed());
+        speedLbl.setLabelFor(speedSlider);
         ModernUiFactory.styleSlider(speedSlider, theme);
         speedSlider.setMaximumSize(new Dimension(460, 30));
         speedSlider.addChangeListener(e -> {

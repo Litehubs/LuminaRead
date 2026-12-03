@@ -23,7 +23,7 @@ final class FavoriteUpdates extends JPanel {
     private boolean checking;
     private long run;
     private JDialog resultDialog;
-    private JTextArea resultText;
+    private ReportView resultView;
 
     FavoriteUpdates(boolean chooseLanguage, Function<String, List<ChapterUpdates.Title>> titles) {
         super(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -42,7 +42,7 @@ final class FavoriteUpdates extends JPanel {
         check.addActionListener(event -> {
             if (checking) {
                 stopCheck();
-                resultText.append("\nПроверка отменена. Выше показаны полученные результаты.\n");
+                resultView.text.append("\nПроверка отменена. Выше показаны полученные результаты.\n");
                 return;
             }
             String language = languages == null ? "" : languages.getSelectedIndex() == 0 ? "ru" : "en";
@@ -59,6 +59,7 @@ final class FavoriteUpdates extends JPanel {
             languageLabel.setForeground(theme.getTextSecondary());
             ModernUiFactory.styleComboBox(languages, theme);
         }
+        if (resultView != null) resultView.applyTheme(theme);
     }
 
     void showInFavorites(boolean favorites, boolean hasTitles) {
@@ -73,7 +74,7 @@ final class FavoriteUpdates extends JPanel {
         if (resultDialog != null) {
             resultDialog.dispose();
             resultDialog = null;
-            resultText = null;
+            resultView = null;
         }
     }
 
@@ -93,31 +94,12 @@ final class FavoriteUpdates extends JPanel {
         cancel();
         long version = run;
         setChecking(true);
-        JTextArea report = new JTextArea("Главы после сохранённой позиции\n", Math.min(16, titles.size() * 3 + 2), 46);
-        report.setEditable(false);
-        report.setLineWrap(true);
-        report.setWrapStyleWord(true);
-        report.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
-        report.setForeground(theme.getTextPrimary());
-        report.setBackground(theme.getCardBackground());
-        report.setSelectionColor(theme.getAccent());
-        report.setSelectedTextColor(theme.getTextOnAccent());
-        report.setCaretPosition(0);
-        report.getAccessibleContext().setAccessibleName("Результаты проверки обновлений");
         String title = "Обновления в избранном";
         if (languages != null) title += " · " + languages.getSelectedItem();
-        JScrollPane scroll = new JScrollPane(report);
-        ModernUiFactory.styleScrollPane(scroll, theme);
-        resultText = report;
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(this), title, Dialog.ModalityType.MODELESS);
-        JPanel content = new JPanel(new BorderLayout(0, 10));
-        content.setBackground(theme.getSurface());
-        content.setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
-        content.add(scroll, BorderLayout.CENTER);
-        JButton close = ModernUiFactory.createFlatButton("Закрыть", theme);
-        close.addActionListener(event -> dialog.dispose());
-        content.add(close, BorderLayout.SOUTH);
-        dialog.setContentPane(content);
+        resultView = new ReportView(Math.min(16, titles.size() * 3 + 2), dialog::dispose, theme);
+        JTextArea report = resultView.text;
+        dialog.setContentPane(resultView);
         dialog.getRootPane().registerKeyboardAction(event -> dialog.dispose(),
                 KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0), JComponent.WHEN_IN_FOCUSED_WINDOW);
         dialog.addWindowListener(new WindowAdapter() {
@@ -142,7 +124,44 @@ final class FavoriteUpdates extends JPanel {
     private void showError(Throwable error) {
         setChecking(false);
         LOG.log(Level.WARNING, "Ошибка проверки обновлений", error);
-        resultText.append("\nНе удалось завершить проверку обновлений избранного.\n");
+        resultView.text.append("\nНе удалось завершить проверку обновлений избранного.\n");
+    }
+
+    private static final class ReportView extends JPanel {
+        private final JTextArea text;
+        private final JScrollPane scroll;
+        private final JButton close;
+
+        private ReportView(int rows, Runnable dismiss, ThemePalette theme) {
+            super(new BorderLayout(0, 10));
+            setBorder(BorderFactory.createEmptyBorder(14, 14, 14, 14));
+            text = new JTextArea("Главы после сохранённой позиции\n", rows, 46);
+            text.setEditable(false);
+            text.setLineWrap(true);
+            text.setWrapStyleWord(true);
+            text.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
+            text.setCaretPosition(0);
+            text.getAccessibleContext().setAccessibleName("Результаты проверки обновлений");
+            scroll = new JScrollPane(text);
+            add(scroll, BorderLayout.CENTER);
+            close = ModernUiFactory.createFlatButton("Закрыть", theme);
+            close.addActionListener(event -> dismiss.run());
+            add(close, BorderLayout.SOUTH);
+            applyTheme(theme);
+        }
+
+        private void applyTheme(ThemePalette theme) {
+            setBackground(theme.getSurface());
+            text.setForeground(theme.getTextPrimary());
+            text.setCaretColor(theme.getTextPrimary());
+            text.setBackground(theme.getCardBackground());
+            text.setSelectionColor(theme.getAccent());
+            text.setSelectedTextColor(theme.getTextOnAccent());
+            text.setBorder(FocusCue.border(null, theme.getTextPrimary()));
+            scroll.setBorder(BorderFactory.createLineBorder(theme.getControlBorder()));
+            ModernUiFactory.styleScrollPane(scroll, theme);
+            ModernUiFactory.styleFlatButton(close, theme);
+        }
     }
 
     static String report(List<ChapterUpdates.Entry> entries) {

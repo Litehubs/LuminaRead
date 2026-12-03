@@ -77,13 +77,32 @@ public final class DesktopSmoke {
                 windows[0].setSize(1040, 720);
                 windows[0].setVisible(true);
                 verifyShelfThemes(windows[0]);
-                find(windows[0], LibraryPanel.class).importFiles(new File[]{first.toFile(), second.toFile()});
+                verifySettingsThemes(windows[0]);
             });
+            if (java.util.Arrays.asList(args).contains("--check-focus")) {
+                onEdt(() -> {
+                    windows[0].toFront();
+                    windows[0].requestFocus();
+                });
+                await(windows[0]::isFocused, "focus the main window");
+                verifySidebarFocus(windows[0]);
+            }
+            onEdt(() -> find(windows[0], LibraryPanel.class).importFiles(new File[]{first.toFile(), second.toFile()}));
             await(() -> storage.getAllBooks().size() == 2 && dialog("Импорт книг") == null, "bulk import");
             storage.pause = true;
             onEdt(() -> find(windows[0], LibraryPanel.class).importFiles(new File[]{third.toFile(), first.toFile()}));
             require(storage.entered.await(10, TimeUnit.SECONDS), "first file did not start");
-            onEdt(() -> button(dialog("Импорт книг"), "Остановить импорт").doClick());
+            onEdt(() -> {
+                var sheet = dialog("Импорт книг");
+                var stop = button(sheet, "Остановить импорт");
+                var dark = ThemePalette.byId("AMOLED_DARK");
+                windows[0].applyGlobalTheme(dark);
+                require(sheet.getContentPane().getBackground().equals(dark.getSurface()),
+                        "Open import dialog kept the old palette");
+                require(button(sheet, "Остановить импорт") == stop, "Changing theme replaced the import control");
+                windows[0].applyGlobalTheme(ThemePalette.byId(null));
+                stop.doClick();
+            });
             storage.complete.countDown();
             await(() -> dialog("Импорт остановлен") != null, "cooperative cancellation");
             onEdt(() -> dialog("Импорт остановлен").dispose());
@@ -93,11 +112,10 @@ public final class DesktopSmoke {
 
             Book book = storage.getAllBooks().get(0);
             // Some CI desktops have no window manager. Exercise native focus when the OS grants it.
-            boolean[] checkFocus = {java.util.Arrays.asList(args).contains("--check-focus")};
+            boolean[] checkFocus = {false};
             onEdt(() -> {
-                var shelf = find(windows[0], LibraryPanel.class);
-                checkFocus[0] |= windows[0].isFocused();
-                if (checkFocus[0]) find(shelf, JTextField.class).requestFocusInWindow();
+                checkFocus[0] = windows[0].isFocused();
+                if (checkFocus[0]) find(find(windows[0], LibraryPanel.class), JTextField.class).requestFocusInWindow();
             });
             if (checkFocus[0]) {
                 await(() -> find(find(windows[0], LibraryPanel.class), JTextField.class).isFocusOwner(), "focus search");
@@ -114,6 +132,8 @@ public final class DesktopSmoke {
                 var reader = find(windows[0], ReaderPanel.class);
                 return reader.isShowing() && find(reader, JEditorPane.class).getText().contains("Smoke paragraph");
             }, "reader open");
+            verifyTypographyPopup(windows[0], ThemePalette.byId("AMOLED_DARK"));
+            verifyTypographyPopup(windows[0], ThemePalette.byId("EINK_MATTE"));
             onEdt(() -> {
                 for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                     windows[0].applyGlobalTheme(theme);
@@ -125,6 +145,7 @@ public final class DesktopSmoke {
             await(() -> book.getCurrentPageInChapter() == 1, "keyboard page turn");
             onEdt(() -> button(find(windows[0], ReaderPanel.class), "< Полка").doClick());
             await(() -> find(windows[0], LibraryPanel.class).isShowing(), "return to library");
+            onEdt(() -> checkFocus[0] &= windows[0].isFocused());
             if (checkFocus[0]) {
                 await(() -> windows[0].getFocusOwner() instanceof JButton focused
                         && (focused.getText().equals("Читать") || focused.getText().equals("Продолжить чтение"))
@@ -373,6 +394,102 @@ public final class DesktopSmoke {
             }
         }
         window.applyGlobalTheme(original);
+    }
+
+    private static void verifySettingsThemes(MainWindow window) {
+        var settings = find(window, SettingsPanel.class);
+        var label = find(settings, JLabel.class, "Режим перелистывания:");
+        require(label != null && label.getLabelFor() instanceof JComboBox<?>, "Reading mode needs a label");
+        var mode = (JComboBox<?>) label.getLabelFor();
+        var url = find(settings, JLabel.class, "Ссылка:");
+        require(url != null && url.getLabelFor() instanceof JTextField, "Download URL needs a label");
+        var address = (JTextField) url.getLabelFor();
+        String initialUrl = address.getText();
+        for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+            window.applyGlobalTheme(theme);
+            for (String key : List.of("Button.foreground", "Table.foreground", "Table.background",
+                    "OptionPane.background", "OptionPane.messageForeground")) {
+                require(java.util.Objects.equals(UIManager.getColor(key), UIManager.getLookAndFeelDefaults().getColor(key)),
+                        "The application theme changed the platform dialog color for " + key);
+            }
+            require(SwingUtilities.isDescendingFrom(mode, settings),
+                    "Changing theme replaced the reading mode control");
+            require(SwingUtilities.isDescendingFrom(address, settings) && address.getText().equals(initialUrl),
+                    "Changing theme replaced the download form");
+            require(UiColors.contrast(label.getForeground(), theme.getCardBackground()) >= 4.5,
+                    "Reading mode label is hard to read in " + theme);
+            require(UiColors.contrast(mode.getForeground(), mode.getBackground()) >= 4.5,
+                    "Reading mode is hard to read in " + theme);
+        }
+        window.applyGlobalTheme(ThemePalette.byId(null));
+    }
+
+    private static void verifyTypographyPopup(MainWindow window, ThemePalette theme) throws Exception {
+        onEdt(() -> window.applyGlobalTheme(theme));
+        String title = "Настройки чтения и оформления";
+        SwingUtilities.invokeLater(() -> button(find(window, ReaderPanel.class), "Aa Вид и Тема").doClick(0));
+        await(() -> dialog(title) != null, "open reader typography");
+        onEdt(() -> {
+            var settings = dialog(title);
+            var label = find(settings, JLabel.class, "Режим чтения");
+            require(label != null && label.getLabelFor() instanceof JComboBox<?>, "Reading mode label is missing");
+            var combo = (JComboBox<?>) label.getLabelFor();
+            combo.showPopup();
+            require(combo.isPopupVisible(), "Reading mode popup did not open");
+            verifyScrollModeContrast(combo, theme);
+            combo.hidePopup();
+            settings.dispose();
+        });
+        await(() -> dialog(title) == null, "close reader typography");
+    }
+
+    private static <T> void verifyScrollModeContrast(JComboBox<T> combo, ThemePalette theme) {
+        T scroll = combo.getItemAt(1);
+        require("Вертикальная прокрутка".equals(scroll), "Missing the scrolling reading mode");
+        for (boolean selected : new boolean[]{false, true}) {
+            var row = combo.getRenderer().getListCellRendererComponent(new JList<T>(), scroll, 1, selected, true);
+            require(UiColors.contrast(row.getForeground(), row.getBackground()) >= 4.5,
+                    "Scrolling reading mode is hard to read in " + theme);
+        }
+    }
+
+    private static void verifySidebarFocus(MainWindow window) throws Exception {
+        var nav = new JButton[2];
+        onEdt(() -> {
+            var sidebar = find(window, SidebarPanel.class);
+            nav[0] = button(sidebar, "Продолжить чтение");
+            nav[1] = button(sidebar, "Моя библиотека");
+            FocusCue.setKeyboard(window.getRootPane(), true);
+            nav[0].requestFocusInWindow();
+        });
+        await(nav[0]::isFocusOwner, "focus sidebar navigation");
+        onEdt(() -> nav[0].doClick(0));
+        await(() -> find(window, ContinueReadingPanel.class).isShowing() && FocusCue.visible(nav[0]),
+                "keep sidebar focus when opening continue reading");
+        onEdt(nav[0]::transferFocus);
+        await(nav[1]::isFocusOwner, "Tab to library sidebar button");
+        onEdt(() -> nav[1].doClick(0));
+        await(() -> find(window, LibraryPanel.class).isShowing() && FocusCue.visible(nav[1]),
+                "keep sidebar focus when opening library");
+
+        onEdt(() -> window.switchView("SETTINGS"));
+        var settings = new JButton[2];
+        onEdt(() -> {
+            var panel = find(window, SettingsPanel.class);
+            settings[0] = button(panel, "Глубокая ночь");
+            settings[1] = button(panel, "• Чистый свет");
+            require(settings[0] != null && settings[1] != null, "Missing theme choices");
+            settings[0].requestFocusInWindow();
+        });
+        await(settings[0]::isFocusOwner, "focus a theme choice");
+        onEdt(() -> settings[0].doClick(0));
+        await(() -> settings[0].getText().startsWith("•") && FocusCue.visible(settings[0]),
+                "keep theme choice focused after changing theme");
+        onEdt(() -> {
+            settings[1].doClick(0);
+            window.switchView("LIBRARY");
+        });
+        await(() -> find(window, LibraryPanel.class).isShowing(), "return from settings");
     }
 
     private static void selectItem(JComboBox<?> combo, String name) {

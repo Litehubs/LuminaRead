@@ -10,7 +10,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JLabel;
 import javax.swing.JSplitPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
 import java.awt.Component;
@@ -104,6 +106,73 @@ class LibraryAuditTest {
             click(split.getRightComponent(), "Открыть");
             assertEquals(1980, jumped.get().chapterIndex());
         });
+    }
+
+    @Test void noteResultsAndEmptyStatesUseTheCurrentTheme(@TempDir Path folder) throws Exception {
+        var bookmark = new Bookmark("book", "Книга", 0, "Глава", 1, 0, "Отметка", "");
+        var quote = new Highlight("book", "Книга", 0, "Глава", "Цитата", "Заметка", "#ffcc00");
+        var notes = new LibraryNotes(List.of(bookmark), List.of(quote));
+        var library = inProfile(folder, () -> new LibraryStorageService() {
+            @Override public LibraryNotes findNotes(String query, String collectionId) {
+                return query.isBlank() ? notes : new LibraryNotes(List.of(), List.of());
+            }
+        });
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new StatsAndNotesPanel(library, (book, position) -> {});
+            var search = children(panel).filter(JTextField.class::isInstance).map(JTextField.class::cast)
+                    .findFirst().orElseThrow();
+            var label = children(panel).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                    .filter(candidate -> "Поиск по заметкам".equals(candidate.getText())).findFirst().orElseThrow();
+            assertSame(search, label.getLabelFor());
+
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                panel.applyTheme(theme);
+                search.setText("");
+                search.postActionEvent();
+                var open = children(panel).filter(JButton.class::isInstance).map(JButton.class::cast)
+                        .filter(button -> "Открыть".equals(button.getText())).findFirst().orElseThrow();
+                assertTrue(open.isFocusable());
+                assertEquals("Открыть цитату из книги «Книга»", open.getAccessibleContext().getAccessibleName());
+                assertTrue(UiColors.contrast(open.getForeground(), open.getBackground()) >= 4.5, theme.getId());
+                assertLabelContrast(panel, theme);
+
+                search.setText("нет совпадений");
+                search.postActionEvent();
+                assertLabelContrast(panel, theme);
+            }
+        });
+    }
+
+    @Test void continuationCardsUseTheCurrentThemeAndKeepTheReadingAction() throws Exception {
+        var opened = new AtomicReference<String>();
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new ContinueReadingPanel(opened::set, opened::set, opened::set);
+            var entry = new ContinueReadingPanel.Entry("manga", "Манга", "Гл. 2");
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                panel.applyTheme(theme);
+                panel.refresh(List.of(), List.of(), List.of());
+                assertLabelContrast(panel, theme);
+                panel.refresh(List.of(), List.of(entry), List.of());
+                assertLabelContrast(panel, theme);
+                var button = children(panel).filter(JButton.class::isInstance).map(JButton.class::cast)
+                        .filter(action -> "Продолжить".equals(action.getText())).findFirst().orElseThrow();
+                assertTrue(button.isFocusable());
+                assertEquals("Продолжить чтение: Манга", button.getAccessibleContext().getAccessibleName());
+                assertTrue(UiColors.contrast(button.getForeground(), button.getBackground()) >= 4.5, theme.getId());
+                button.doClick(0);
+                assertEquals(entry.id(), opened.getAndSet(null));
+            }
+        });
+    }
+
+    private static void assertLabelContrast(Component root, ThemePalette theme) {
+        children(root).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                .filter(label -> label.getText() != null && !label.getText().isBlank()).forEach(label -> {
+                    var card = SwingUtilities.getAncestorOfClass(BookCard.class, label);
+                    Color background = card == null ? theme.getBackdrop() : card.getBackground();
+                    assertTrue(UiColors.contrast(label.getForeground(), background) >= 4.5,
+                            () -> theme.getId() + ": " + label.getText());
+                });
     }
 
     private static <T> T inProfile(Path folder, Supplier<T> create) {

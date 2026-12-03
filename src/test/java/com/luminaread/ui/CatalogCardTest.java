@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import org.junit.jupiter.api.Test;
 import javax.swing.*;
 import java.awt.*;
+import java.awt.image.BufferedImage;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -14,7 +15,7 @@ class CatalogCardTest {
             var filters = CatalogExploreView.filters(category, source, new JButton("Очистить историю"));
             var results = new JPanel();
             AtomicBoolean opened = new AtomicBoolean();
-            var icon = new ImageIcon(new java.awt.image.BufferedImage(2, 2, java.awt.image.BufferedImage.TYPE_INT_RGB));
+            var icon = new ImageIcon(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB));
             JPanel card = CatalogCard.create("Название", "Источник", "Описание", 20, "Открыть",
                     ThemePalette.byId(null), cover -> cover.setCover(icon), () -> opened.set(true), null, null);
             results.add(card);
@@ -31,12 +32,18 @@ class CatalogCardTest {
                 assertReadable(query.getForeground(), query.getBackground());
                 assertReadable(search.getForeground(), search.getBackground());
                 assertReadable(status.getForeground(), theme.getBackground());
-                assertReadable(findLabel(card, "Источник").getForeground(), card.getBackground());
+                Color badge = findLabel(card, "Источник").getForeground();
+                assertReadable(badge, card.getBackground());
+                assertReadable(badge, paintArrivalBackground((BookCard) card));
+                JTextArea description = find(card, JTextArea.class);
+                assertReadable(description.getSelectedTextColor(), description.getSelectionColor());
                 Component selected = source.getRenderer().getListCellRendererComponent(
                         new JList<>(), "MangaDex", 1, true, true);
                 assertReadable(selected.getForeground(), selected.getBackground());
             }
-            find(card, JButton.class).doClick();
+            JButton open = find(card, JButton.class);
+            assertEquals("Открыть — Название", open.getAccessibleContext().getAccessibleName());
+            open.doClick();
             assertTrue(opened.get());
         });
     }
@@ -105,6 +112,20 @@ class CatalogCardTest {
     private static void assertReadable(Color foreground, Color background) {
         assertTrue(UiColors.contrast(foreground, background) >= 4.5,
                 () -> "Insufficient contrast: " + foreground + " on " + background);
+    }
+
+    private static Color paintArrivalBackground(BookCard card) {
+        card.setSize(180, 100);
+        card.setArrival(1);
+        BufferedImage image = new BufferedImage(180, 100, BufferedImage.TYPE_INT_RGB);
+        Graphics2D graphics = image.createGraphics();
+        try {
+            card.paint(graphics);
+            return new Color(image.getRGB(24, 4));
+        } finally {
+            graphics.dispose();
+            card.setArrival(0);
+        }
     }
 
     private static <T extends Component> T find(Container root, Class<T> type) {

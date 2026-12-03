@@ -7,6 +7,7 @@ import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JFileChooser;
+import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -37,7 +38,16 @@ final class BookImportDialog {
     private final Runnable refresh;
     private final Consumer<Book> open;
     private final Supplier<ThemePalette> theme;
-    private JDialog active;
+    private ProgressDialog active;
+
+    private record ProgressDialog(JDialog dialog, JPanel panel, JLabel status, JProgressBar bar, JButton stop) {
+        void applyTheme(ThemePalette theme) {
+            panel.setBackground(theme.getSurface());
+            status.setForeground(theme.getTextPrimary());
+            ModernUiFactory.styleProgressBar(bar, theme);
+            ModernUiFactory.styleFlatButton(stop, theme);
+        }
+    }
 
     BookImportDialog(Component owner, BookImport books, Runnable refresh, Consumer<Book> open,
                      Supplier<ThemePalette> theme) {
@@ -50,8 +60,12 @@ final class BookImportDialog {
 
     boolean focus() {
         if (active == null) return false;
-        active.toFront();
+        active.dialog().toFront();
         return true;
+    }
+
+    void applyTheme(ThemePalette palette) {
+        if (active != null) active.applyTheme(palette);
     }
 
     void chooseFiles() {
@@ -93,18 +107,15 @@ final class BookImportDialog {
     private void run(Job job, boolean openSingle) {
         if (focus()) return;
         JDialog dialog = new JDialog(SwingUtilities.getWindowAncestor(owner), "Импорт книг", Dialog.ModalityType.MODELESS);
-        active = dialog;
         dialog.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
 
         ThemePalette palette = theme.get();
         JPanel panel = new JPanel(new BorderLayout(10, 10));
-        panel.setBackground(palette.getSurface());
         panel.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         var status = ModernUiFactory.plainTextLabel("Подготовка импорта…");
-        status.setForeground(palette.getTextPrimary());
         status.setPreferredSize(new Dimension(360, status.getPreferredSize().height));
         JProgressBar bar = new JProgressBar();
-        ModernUiFactory.styleProgressBar(bar, palette);
+        status.setLabelFor(bar);
         bar.setStringPainted(true);
         bar.setIndeterminate(true);
         JButton stop = ModernUiFactory.createFlatButton("Остановить импорт", palette);
@@ -122,6 +133,8 @@ final class BookImportDialog {
         panel.add(bar, BorderLayout.CENTER);
         panel.add(stop, BorderLayout.SOUTH);
         dialog.setContentPane(panel);
+        active = new ProgressDialog(dialog, panel, status, bar, stop);
+        active.applyTheme(palette);
         dialog.pack();
         dialog.setLocationRelativeTo(owner);
 

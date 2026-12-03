@@ -4,6 +4,7 @@ import com.luminaread.model.Book;
 import com.luminaread.service.LibraryStorageService;
 import org.junit.jupiter.api.Test;
 
+import javax.accessibility.AccessibleState;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -31,13 +32,21 @@ class LibraryShelfTest {
             var filters = children(shelf).filter(JComboBox.class::isInstance)
                     .map(component -> (JComboBox<?>) component).toList();
             assertEquals(2, filters.size());
+            var all = buttons(shelf, "Все книги").get(0);
+            var favorites = buttons(shelf, "Избранное").get(0);
+            assertTrue(all.getAccessibleContext().getAccessibleStateSet().contains(AccessibleState.CHECKED));
+            favorites.doClick(0);
+            assertFalse(all.getAccessibleContext().getAccessibleStateSet().contains(AccessibleState.CHECKED));
 
             for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                 shelf.applyTheme(theme);
                 shelf.setSize(730, 610);
                 layout(shelf);
-                assertTrue(UiColors.contrast(label.getForeground(), theme.getBackground()) >= 4.5, theme.getId());
+                assertTrue(UiColors.contrast(label.getForeground(), theme.getBackdrop()) >= 4.5, theme.getId());
                 assertTrue(UiColors.contrast(search.getForeground(), search.getBackground()) >= 4.5, theme.getId());
+                assertSame(favorites, buttons(shelf, "Избранное").get(0));
+                assertTrue(favorites.getAccessibleContext().getAccessibleStateSet().contains(AccessibleState.CHECKED));
+                assertTrue(UiColors.contrast(favorites.getForeground(), favorites.getBackground()) >= 4.5, theme.getId());
                 assertFits(shelf, label);
                 assertFits(shelf, search);
                 assertFits(shelf, buttons(shelf, "Коллекции…").get(0));
@@ -64,6 +73,7 @@ class LibraryShelfTest {
             var reads = buttons(shelf, "Читать");
             int perPage = reads.size();
             assertTrue(perPage > 1 && perPage < 50);
+            assertEquals("Читать: «Book 0»", reads.get(0).getAccessibleContext().getAccessibleName());
             buttons(shelf, "Дальше").get(0).doClick(0);
             buttons(shelf, "Читать").get(0).doClick(0);
             assertSame(books.get(perPage), opened.get());

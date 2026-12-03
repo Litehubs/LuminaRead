@@ -3,26 +3,32 @@ package com.luminaread.ui;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.AbstractButton;
+import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JProgressBar;
+import javax.swing.JRadioButton;
 import javax.swing.JScrollBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.plaf.basic.BasicButtonUI;
+import javax.swing.plaf.basic.BasicCheckBoxUI;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.basic.BasicComboPopup;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
 import javax.swing.plaf.basic.BasicProgressBarUI;
+import javax.swing.plaf.basic.BasicRadioButtonUI;
 import javax.swing.plaf.basic.BasicScrollBarUI;
 import javax.swing.plaf.basic.BasicSliderUI;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -41,6 +47,7 @@ final class ControlStyle {
         button.setOpaque(false);
         button.setContentAreaFilled(false);
         button.setBorderPainted(false);
+        button.setFocusable(true);
         button.setRolloverEnabled(true);
         button.setBorder(BorderFactory.createEmptyBorder(7, 12, 7, 12));
         button.repaint();
@@ -49,6 +56,7 @@ final class ControlStyle {
     static void combo(JComboBox<?> combo, ThemePalette theme) {
         if (!(combo.getUI() instanceof Combo)) combo.setUI(new Combo());
         combo.putClientProperty(ThemePalette.class, theme);
+        combo.setFocusable(true);
         combo.setOpaque(false);
         combo.setForeground(theme.getTextPrimary());
         combo.setBackground(theme.getCardBackground());
@@ -67,6 +75,28 @@ final class ControlStyle {
         });
         ((Combo) combo.getUI()).updateColors(theme);
         combo.repaint();
+    }
+
+    static void choice(AbstractButton button, ThemePalette theme) {
+        boolean radio = button instanceof JRadioButton;
+        if (radio && !(button.getUI() instanceof BasicRadioButtonUI)) {
+            button.setUI(new BasicRadioButtonUI());
+        } else if (button instanceof JCheckBox && !(button.getUI() instanceof BasicCheckBoxUI)) {
+            button.setUI(new BasicCheckBoxUI());
+        }
+        button.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        button.setForeground(theme.getTextPrimary());
+        button.setOpaque(false);
+        button.setContentAreaFilled(false);
+        button.setFocusable(true);
+        button.setFocusPainted(false);
+        button.setBorderPainted(true);
+        button.setBorder(FocusCue.border(null, theme.getTextPrimary()));
+        button.setIconTextGap(6);
+        Icon mark = new ChoiceMark(theme, radio);
+        button.setIcon(mark);
+        button.setDisabledIcon(mark);
+        button.repaint();
     }
 
     static void progress(JProgressBar bar, ThemePalette theme) {
@@ -136,7 +166,7 @@ final class ControlStyle {
             Color fill = button.getBackground();
             Color text = button.getForeground();
             boolean pressed = model.isArmed() && model.isPressed();
-            if (button.isEnabled() && (pressed || model.isRollover())) {
+            if (button.isEnabled() && !button.isPaintingForPrint() && (pressed || model.isRollover())) {
                 double amount = pressed ? 0.16 : 0.08;
                 Color shaded = UiColors.mix(fill, text, amount);
                 fill = UiColors.contrast(shaded, text) >= 4.5
@@ -218,6 +248,37 @@ final class ControlStyle {
         @Override protected Color getSelectionBackground() { return theme(progressBar).getTextPrimary(); }
     }
 
+    private record ChoiceMark(ThemePalette theme, boolean radio) implements Icon {
+        @Override public int getIconWidth() { return 16; }
+        @Override public int getIconHeight() { return 16; }
+
+        @Override public void paintIcon(Component component, Graphics graphics, int x, int y) {
+            var button = (AbstractButton) component;
+            Graphics2D g = smooth(graphics);
+            try {
+                g.translate(x + 1, y + 1);
+                boolean selected = button.isSelected();
+                g.setColor(selected ? theme.getAccent() : theme.getCardBackground());
+                if (radio) g.fillOval(0, 0, 14, 14);
+                else g.fillRoundRect(0, 0, 14, 14, 4, 4);
+                g.setColor(theme.getControlBorder());
+                if (radio) g.drawOval(0, 0, 14, 14);
+                else g.drawRoundRect(0, 0, 14, 14, 4, 4);
+                if (selected) {
+                    g.setColor(theme.getTextOnAccent());
+                    if (radio) {
+                        g.fillOval(4, 4, 7, 7);
+                    } else {
+                        g.setStroke(new BasicStroke(1.7f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                        g.drawPolyline(new int[]{3, 6, 11}, new int[]{7, 10, 4}, 3);
+                    }
+                }
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
     private static final class Scroll extends BasicScrollBarUI {
         @Override protected JButton createDecreaseButton(int direction) { return spacer(); }
         @Override protected JButton createIncreaseButton(int direction) { return spacer(); }
@@ -250,6 +311,10 @@ final class ControlStyle {
 
     private static final class Slider extends BasicSliderUI {
         Slider(JSlider slider) { super(slider); }
+
+        @Override public void paintFocus(Graphics graphics) {
+            // The thumb carries the focus indicator.
+        }
 
         @Override public void paintTrack(Graphics graphics) {
             Graphics2D g = smooth(graphics);

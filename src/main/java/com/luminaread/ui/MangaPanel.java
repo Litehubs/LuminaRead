@@ -261,6 +261,7 @@ public class MangaPanel extends JPanel {
         clearHistoryButton.addActionListener(e -> clearHistory());
 
         searchField.setToolTipText("Поиск манги, манхвы и маньхуа");
+        searchField.getAccessibleContext().setAccessibleName("Поиск манги и манхвы");
         searchField.addActionListener(e -> startSearchFromField());
         JButton find = new JButton("🔍 Найти мангу / манхву");
         find.addActionListener(e -> startSearchFromField());
@@ -415,12 +416,14 @@ public class MangaPanel extends JPanel {
 
         prevPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevPageBtn.setToolTipText("Предыдущая страница (Клавиша: Влево / A)");
+        prevPageBtn.getAccessibleContext().setAccessibleName("Предыдущая страница");
         prevPageBtn.addActionListener(e -> navigateReader(-1));
 
         pageCounterLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
 
         nextPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         nextPageBtn.setToolTipText("Следующая страница (Клавиша: Вправо / D / Пробел)");
+        nextPageBtn.getAccessibleContext().setAccessibleName("Следующая страница");
         nextPageBtn.addActionListener(e -> navigateReader(1));
 
         autoScrollBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
@@ -431,10 +434,12 @@ public class MangaPanel extends JPanel {
 
         prevChapterBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevChapterBtn.setToolTipText("Предыдущая глава (Клавиша: [)");
+        prevChapterBtn.getAccessibleContext().setAccessibleName("Предыдущая глава");
         prevChapterBtn.addActionListener(e -> goChapter(-1));
 
         nextChapterBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         nextChapterBtn.setToolTipText("Следующая глава (Клавиша: ])");
+        nextChapterBtn.getAccessibleContext().setAccessibleName("Следующая глава");
         nextChapterBtn.addActionListener(e -> goChapter(1));
 
         controls.add(btnModeScroll);
@@ -1038,7 +1043,7 @@ public class MangaPanel extends JPanel {
                 page.setImage(image, targetWidth, alignmentMode, dimmerOpacity, pageGap);
                 readerCanvasPanel.revalidate();
             } else {
-                page.setError("Не удалось загрузить страницу " + pageNum);
+                page.setError("Не удалось загрузить страницу " + pageNum, currentTheme);
             }
         });
     }
@@ -1063,6 +1068,9 @@ public class MangaPanel extends JPanel {
         CatalogToolbar.apply(readerToolbar, theme);
         CatalogToolbar.apply(readerFooter, theme);
         ModernUiFactory.styleScrollPane(readerScrollPane, theme);
+        for (Component component : readerCanvasPanel.getComponents()) {
+            if (component instanceof MangaPageView page) page.applyTheme(theme);
+        }
         updateAuthButtonState(yandexService.account());
         ModernUiFactory.stylePrimaryButton(settingsPopupBtn, theme);
         updateModeButtonsUi();

@@ -25,9 +25,7 @@ final class MangaSettingsView {
         JRadioButton rbScroll = new JRadioButton("📜 Лента (Webtoon с автоскроллом)", state.readingMode() == MangaPanel.MODE_SCROLL);
         JRadioButton rbPaged = new JRadioButton("📖 Постранично (манга ←/→)", state.readingMode() == MangaPanel.MODE_PAGED);
         for (JRadioButton rb : new JRadioButton[]{rbScroll, rbPaged}) {
-            rb.setOpaque(false);
-            rb.setForeground(theme.getTextPrimary());
-            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            ModernUiFactory.styleRadioButton(rb, theme);
         }
         ButtonGroup bgMode = new ButtonGroup();
         bgMode.add(rbScroll); bgMode.add(rbPaged);
@@ -49,9 +47,7 @@ final class MangaSettingsView {
         JRadioButton rbCenter = new JRadioButton("По центру (Рекомендуется)", state.alignmentMode() == MangaPanel.ALIGN_CENTER);
         JRadioButton rbFit = new JRadioButton("По ширине окна", state.alignmentMode() == MangaPanel.ALIGN_FIT_WIDTH);
         for (JRadioButton rb : new JRadioButton[]{rbLeft, rbCenter, rbFit}) {
-            rb.setOpaque(false);
-            rb.setForeground(theme.getTextPrimary());
-            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            ModernUiFactory.styleRadioButton(rb, theme);
         }
         ButtonGroup bgAlign = new ButtonGroup();
         bgAlign.add(rbLeft); bgAlign.add(rbCenter); bgAlign.add(rbFit);
@@ -69,6 +65,7 @@ final class MangaSettingsView {
         widthLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider widthSlider = new JSlider(500, 1800, state.zoomWidth());
+        widthLbl.setLabelFor(widthSlider);
         ModernUiFactory.styleSlider(widthSlider, theme);
         widthSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         widthSlider.setMaximumSize(new Dimension(460, 30));
@@ -104,9 +101,7 @@ final class MangaSettingsView {
         JRadioButton gap8 = new JRadioButton("8 px", state.pageGap() == 8);
         JRadioButton gap16 = new JRadioButton("16 px", state.pageGap() == 16);
         for (JRadioButton rb : new JRadioButton[]{gap0, gap8, gap16}) {
-            rb.setOpaque(false);
-            rb.setForeground(theme.getTextPrimary());
-            rb.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            ModernUiFactory.styleRadioButton(rb, theme);
         }
         ButtonGroup bgGap = new ButtonGroup();
         bgGap.add(gap0); bgGap.add(gap8); bgGap.add(gap16);
@@ -121,6 +116,7 @@ final class MangaSettingsView {
         speedLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider speedSlider = new JSlider(10, 180, state.autoScrollSpeed());
+        speedLbl.setLabelFor(speedSlider);
         ModernUiFactory.styleSlider(speedSlider, theme);
         speedSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         speedSlider.setMaximumSize(new Dimension(460, 30));
@@ -135,6 +131,7 @@ final class MangaSettingsView {
         brightLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JSlider brightSlider = new JSlider(30, 100, brightPct);
+        brightLbl.setLabelFor(brightSlider);
         ModernUiFactory.styleSlider(brightSlider, theme);
         brightSlider.setAlignmentX(Component.LEFT_ALIGNMENT);
         brightSlider.setMaximumSize(new Dimension(460, 30));
@@ -157,9 +154,7 @@ final class MangaSettingsView {
         addBgColorOption(colorBar, actions.background(), theme, "◻ Бумага", new Color(244, 238, 220));
 
         JCheckBox zenCheck = new JCheckBox("Скрывать боковую панель приложения при чтении (Дзен-режим)", state.autoHideSidebar());
-        zenCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        zenCheck.setForeground(theme.getTextPrimary());
-        zenCheck.setOpaque(false);
+        ModernUiFactory.styleCheckBox(zenCheck, theme);
         zenCheck.setAlignmentX(Component.LEFT_ALIGNMENT);
         zenCheck.addActionListener(e -> actions.hideSidebar().accept(zenCheck.isSelected()));
 

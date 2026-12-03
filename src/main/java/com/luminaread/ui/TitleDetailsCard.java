@@ -53,6 +53,7 @@ final class TitleDetailsCard extends BookCard {
         description.setWrapStyleWord(true);
         description.setOpaque(false);
         description.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
+        description.getAccessibleContext().setAccessibleName("Описание произведения");
         scroll = new JScrollPane(description);
         scroll.setBorder(null);
         scroll.setOpaque(false);
@@ -76,6 +77,10 @@ final class TitleDetailsCard extends BookCard {
         title.setForeground(theme.getTextPrimary());
         badges.setForeground(theme.getTextSecondary());
         description.setForeground(theme.getTextPrimary());
+        description.setCaretColor(theme.getTextPrimary());
+        description.setSelectionColor(theme.getAccent());
+        description.setSelectedTextColor(theme.getTextOnAccent());
+        description.setBorder(FocusCue.border(null, theme.getTextPrimary()));
         ModernUiFactory.styleScrollPane(scroll, theme);
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);

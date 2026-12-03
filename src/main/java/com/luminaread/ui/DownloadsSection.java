@@ -20,6 +20,11 @@ final class DownloadsSection extends JPanel {
     private final JPanel list = new JPanel();
     private final JTextField title = new JTextField("Новая книга", 14);
     private final JTextField url = new JTextField("https://www.gutenberg.org/ebooks/1342.epub3.images", 26);
+    private final JLabel heading = new JLabel("Загрузки книг");
+    private final JLabel titleLabel = fieldLabel("Название:", title);
+    private final JLabel urlLabel = fieldLabel("Ссылка:", url);
+    private final JButton download = new JButton("Скачать по ссылке");
+    private final JButton clear = new JButton("Очистить завершённые");
     private ThemePalette theme;
 
     DownloadsSection(OnlineCatalogService catalog, LibraryStorageService library, Consumer<Book> openBook) {
@@ -32,20 +37,8 @@ final class DownloadsSection extends JPanel {
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         list.setOpaque(false);
         list.setAlignmentX(Component.LEFT_ALIGNMENT);
-        catalog.addDownloadListener(downloadListener);
-    }
 
-    void applyTheme(ThemePalette theme) {
-        this.theme = theme;
-        removeAll();
-        setBackground(theme.getSurface());
-        setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(theme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(16, 18, 16, 18)));
-
-        JLabel heading = new JLabel("Загрузки книг");
         heading.setFont(ModernUiFactory.uiFont(Font.BOLD, 16));
-        heading.setForeground(theme.getTextPrimary());
         heading.setAlignmentX(Component.LEFT_ALIGNMENT);
         add(heading);
         add(Box.createVerticalStrut(8));
@@ -53,14 +46,16 @@ final class DownloadsSection extends JPanel {
         JPanel form = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
         form.setOpaque(false);
         form.setAlignmentX(Component.LEFT_ALIGNMENT);
-        addField(form, "Название:", title);
-        addField(form, "Ссылка:", url);
+        form.add(titleLabel);
+        form.add(title);
+        form.add(urlLabel);
+        form.add(url);
 
-        JButton download = ModernUiFactory.createPrimaryButton("Скачать по ссылке", theme);
+        download.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
         download.addActionListener(event -> startDownload());
         form.add(download);
 
-        JButton clear = ModernUiFactory.createFlatButton("Очистить завершённые", theme);
+        clear.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         clear.addActionListener(event -> jobs.clear(
                 error -> UiPersistenceErrors.show(this, "Не удалось очистить список загрузок.", error)));
         form.add(clear);
@@ -68,16 +63,29 @@ final class DownloadsSection extends JPanel {
         add(form);
         add(Box.createVerticalStrut(10));
         add(list);
+        catalog.addDownloadListener(downloadListener);
+    }
+
+    void applyTheme(ThemePalette theme) {
+        this.theme = theme;
+        setBackground(theme.getSurface());
+        setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(theme.getBorder(), 1, true),
+                BorderFactory.createEmptyBorder(16, 18, 16, 18)));
+        heading.setForeground(theme.getTextPrimary());
+        titleLabel.setForeground(theme.getTextPrimary());
+        urlLabel.setForeground(theme.getTextPrimary());
+        ModernUiFactory.styleTextField(title, theme);
+        ModernUiFactory.styleTextField(url, theme);
+        ModernUiFactory.stylePrimaryButton(download, theme);
+        ModernUiFactory.styleFlatButton(clear, theme);
         refresh();
     }
 
-    private void addField(JPanel form, String caption, JTextField field) {
-        ModernUiFactory.styleTextField(field, theme);
+    private static JLabel fieldLabel(String caption, JTextField field) {
         JLabel label = new JLabel(caption);
-        label.setForeground(theme.getTextPrimary());
         label.setLabelFor(field);
-        form.add(label);
-        form.add(field);
+        return label;
     }
 
     void refresh() {

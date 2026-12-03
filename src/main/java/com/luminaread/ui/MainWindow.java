@@ -18,6 +18,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
@@ -85,7 +86,6 @@ public class MainWindow extends JFrame {
         super("LuminaRead — Книги, манга и ранобэ");
         this.storageService = storageService;
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
-        DialogColors.apply(currentTheme);
 
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
         setSize(1280, 840);
@@ -298,6 +298,9 @@ public class MainWindow extends JFrame {
 
     private void showView(String viewKey, boolean loadCatalog) {
         boolean changed = !viewKey.equals(currentView);
+        Component focusBeforeSwitch = getFocusOwner();
+        boolean keepSidebarFocus = sidebarPanel.isVisible() && !VIEW_READER.equals(viewKey) && focusBeforeSwitch != null
+                && FocusCue.usesKeyboard(sidebarPanel) && SwingUtilities.isDescendingFrom(focusBeforeSwitch, sidebarPanel);
         if (VIEW_MANGA.equals(currentView) && !VIEW_MANGA.equals(viewKey)) {
             mangaPanel.stopAutoScroll();
             mangaPanel.cancelViewTransition();
@@ -328,8 +331,8 @@ public class MainWindow extends JFrame {
         contentCardsPanel.showView(VIEW_READER.equals(viewKey), changed);
         sidebarPanel.select(viewKey);
         hover.refreshSoon();
-        pendingFocusView = viewKey;
-        javax.swing.SwingUtilities.invokeLater(this::focusCurrentView);
+        pendingFocusView = keepSidebarFocus ? null : viewKey;
+        if (pendingFocusView != null) SwingUtilities.invokeLater(this::focusCurrentView);
     }
 
     private void focusCurrentView() {
@@ -339,6 +342,7 @@ public class MainWindow extends JFrame {
         if (VIEW_READER.equals(view)) readerPanel.focusText();
         else if (VIEW_LIBRARY.equals(view)) libraryPanel.focusBook(lastOpenedBook);
         else if (VIEW_CONTINUE.equals(view)) continuePanel.focusFirst();
+        else if (VIEW_STATS.equals(view)) statsAndNotesPanel.focusSearch();
     }
 
     public void openBookInReader(Book book) {
@@ -514,7 +518,7 @@ public class MainWindow extends JFrame {
 
     private void applyPalette(ThemePalette theme) {
         this.currentTheme = theme;
-        DialogColors.apply(theme);
+        // Platform dialogs get their paired text and background colors from Swing's look and feel.
         workspace.setBackground(theme.getBackground());
         contentCardsPanel.applyTheme(theme);
         sidebarPanel.applyTheme(theme);

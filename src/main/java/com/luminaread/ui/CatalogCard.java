@@ -39,7 +39,9 @@ final class CatalogCard extends BookCard {
         description.setEditable(false);
         description.setOpaque(false);
         description.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        description.getAccessibleContext().setAccessibleName("Описание «" + titleText + "»");
         openButton = new JButton(actionText);
+        openButton.getAccessibleContext().setAccessibleName(actionText + " — " + titleText);
         openButton.addActionListener(e -> open.run());
         JPanel header = new JPanel(new GridLayout(2, 1));
         header.setOpaque(false);
@@ -56,6 +58,7 @@ final class CatalogCard extends BookCard {
             JPanel actions = new JPanel(new BorderLayout(6, 0));
             actions.setOpaque(false);
             removeButton = new JButton(removeLabel);
+            removeButton.getAccessibleContext().setAccessibleName(removeLabel + " — " + titleText);
             removeButton.addActionListener(e -> remove.run());
             actions.add(openButton, BorderLayout.CENTER);
             actions.add(removeButton, BorderLayout.EAST);
@@ -76,6 +79,10 @@ final class CatalogCard extends BookCard {
         title.setForeground(theme.getTextPrimary());
         badge.setForeground(theme.getTextSecondary());
         description.setForeground(theme.getTextPrimary());
+        description.setCaretColor(theme.getTextPrimary());
+        description.setSelectionColor(theme.getAccent());
+        description.setSelectedTextColor(theme.getTextOnAccent());
+        description.setBorder(FocusCue.border(null, theme.getTextPrimary()));
         ModernUiFactory.stylePrimaryButton(openButton, theme);
         if (removeButton != null) ModernUiFactory.styleFlatButton(removeButton, theme);
     }

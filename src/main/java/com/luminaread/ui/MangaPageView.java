@@ -8,7 +8,10 @@ import java.awt.image.BufferedImage;
 
 final class MangaPageView extends JPanel {
     private BufferedImage image;
+    private final int pageNumber;
     private final JLabel statusLabel;
+    private JButton retryButton;
+    private boolean retrying;
     private int targetWidth;
     private int alignmentMode;
     private double dimmerOpacity;
@@ -22,6 +25,7 @@ final class MangaPageView extends JPanel {
                           int pageGap, boolean clickToTurn, Runnable onClickLeft, Runnable onClickRight,
                           java.util.function.Consumer<MangaPageView> onRetry) {
         this.targetWidth = targetWidth;
+        this.pageNumber = pageNumber;
         this.alignmentMode = alignmentMode;
         this.dimmerOpacity = dimmerOpacity;
         this.pageGap = pageGap;
@@ -30,7 +34,7 @@ final class MangaPageView extends JPanel {
         this.onClickRight = onClickRight;
         this.onRetry = onRetry;
 
-        setLayout(new BorderLayout());
+        setLayout(new GridBagLayout());
         setOpaque(false);
         setAlignmentX(Component.CENTER_ALIGNMENT);
 
@@ -38,14 +42,15 @@ final class MangaPageView extends JPanel {
         statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         setPreferredSize(new Dimension(targetWidth, 520));
         setMaximumSize(new Dimension(Integer.MAX_VALUE, 520));
-        add(statusLabel, BorderLayout.CENTER);
+        GridBagConstraints statusPosition = new GridBagConstraints();
+        statusPosition.gridy = 0;
+        add(statusLabel, statusPosition);
 
         MouseAdapter clickHandler = new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (statusLabel.isVisible() && onRetry != null && e.getClickCount() == 1) {
-                    statusLabel.setText("Повторная попытка стр. " + pageNumber + "...");
-                    onRetry.accept(MangaPageView.this);
+                    retryPage();
                     return;
                 }
                 if (clickToTurn) {
@@ -72,6 +77,7 @@ final class MangaPageView extends JPanel {
         this.dimmerOpacity = dimmer;
         this.pageGap = gap;
         statusLabel.setVisible(false);
+        if (retryButton != null) retryButton.setVisible(false);
         if (img != null && img.getWidth() > 0) {
             int panelW = getWidth() > 0 ? getWidth() : width;
             int drawW = (alignmentMode == MangaPanel.ALIGN_FIT_WIDTH) ? panelW : Math.min(panelW, width);
@@ -84,13 +90,37 @@ final class MangaPageView extends JPanel {
         repaint();
     }
 
-    public void setError(String msg) {
+    void setError(String msg, ThemePalette theme) {
         this.image = null;
-        statusLabel.setText("⚠️ " + msg + " (кликните для повтора)");
-        statusLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        retrying = false;
+        statusLabel.setText("⚠️ " + msg);
         statusLabel.setVisible(true);
+        if (onRetry != null) {
+            if (retryButton == null) {
+                retryButton = ModernUiFactory.createFlatButton("Повторить загрузку", theme);
+                retryButton.getAccessibleContext().setAccessibleName("Повторить загрузку страницы " + pageNumber);
+                retryButton.addActionListener(event -> retryPage());
+                GridBagConstraints retryPosition = new GridBagConstraints();
+                retryPosition.gridy = 1;
+                retryPosition.insets.top = 8;
+                add(retryButton, retryPosition);
+            }
+            statusLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            retryButton.setVisible(true);
+        }
         revalidate();
         repaint();
+    }
+
+    void applyTheme(ThemePalette theme) {
+        if (retryButton != null) ModernUiFactory.styleFlatButton(retryButton, theme);
+    }
+
+    private void retryPage() {
+        if (retryButton == null || retrying) return;
+        retrying = true;
+        statusLabel.setText("Повторная попытка стр. " + pageNumber + "...");
+        onRetry.accept(this);
     }
 
     @Override
