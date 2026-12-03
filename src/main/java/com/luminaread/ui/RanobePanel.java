@@ -255,6 +255,7 @@ public class RanobePanel extends JPanel {
         clearHistoryButton.addActionListener(e -> clearHistory());
 
         searchField.setToolTipText("Поиск новелл и ранобэ по названию");
+        searchField.getAccessibleContext().setAccessibleName("Поиск ранобэ и новелл");
         searchField.addActionListener(e -> startSearchFromField());
         JButton find = new JButton("🔍 Найти ранобэ");
         find.addActionListener(e -> startSearchFromField());
@@ -600,6 +601,8 @@ public class RanobePanel extends JPanel {
 
         prevPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         nextPageBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
+        prevPageBtn.getAccessibleContext().setAccessibleName("Предыдущая страница");
+        nextPageBtn.getAccessibleContext().setAccessibleName("Следующая страница");
         pageCounterLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         prevPageBtn.addActionListener(e -> navigatePage(-1));
         nextPageBtn.addActionListener(e -> navigatePage(1));

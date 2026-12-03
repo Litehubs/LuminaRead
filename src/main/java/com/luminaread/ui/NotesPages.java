@@ -39,6 +39,7 @@ final class NotesPages<T> extends JPanel {
         this.row = row;
 
         setOpaque(false);
+        getAccessibleContext().setAccessibleName(title);
         rows.setOpaque(false);
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
         rows.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
@@ -56,10 +57,14 @@ final class NotesPages<T> extends JPanel {
         navigation.add(last);
         add(navigation, BorderLayout.SOUTH);
 
-        first.addActionListener(event -> showPage(0));
-        previous.addActionListener(event -> showPage(page - 1));
-        next.addActionListener(event -> showPage(page + 1));
-        last.addActionListener(event -> showPage(lastPage()));
+        first.getAccessibleContext().setAccessibleName("Первая страница: " + title);
+        previous.getAccessibleContext().setAccessibleName("Назад: предыдущая страница, " + title);
+        next.getAccessibleContext().setAccessibleName("Дальше: следующая страница, " + title);
+        last.getAccessibleContext().setAccessibleName("Последняя страница: " + title);
+        first.addActionListener(event -> showPage(0, first, next));
+        previous.addActionListener(event -> showPage(page - 1, previous, next));
+        next.addActionListener(event -> showPage(page + 1, next, previous));
+        last.addActionListener(event -> showPage(lastPage(), last, previous));
     }
 
     void applyTheme(ThemePalette theme) {
@@ -68,6 +73,7 @@ final class NotesPages<T> extends JPanel {
                 ModernUiFactory.uiFont(Font.BOLD, 14), theme.getTextPrimary()));
         position.setForeground(theme.getTextSecondary());
         position.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        ModernUiFactory.styleScrollPane(scroll, theme);
         for (JButton button : List.of(first, previous, next, last)) {
             ModernUiFactory.styleFlatButton(button, theme);
         }
@@ -83,10 +89,12 @@ final class NotesPages<T> extends JPanel {
         return Math.max(0, items.size() - 1) / PAGE_SIZE;
     }
 
-    private void showPage(int target) {
+    private void showPage(int target, JButton source, JButton other) {
+        boolean hadFocus = source.isFocusOwner();
         page = target;
         render();
         scroll.getVerticalScrollBar().setValue(0);
+        if (hadFocus && !source.isEnabled()) other.requestFocusInWindow();
     }
 
     private void render() {
@@ -103,6 +111,7 @@ final class NotesPages<T> extends JPanel {
         }
 
         position.setText((page + 1) + " / " + (lastPage() + 1));
+        position.getAccessibleContext().setAccessibleName(title + ", страница " + (page + 1) + " из " + (lastPage() + 1));
         first.setEnabled(page > 0);
         previous.setEnabled(page > 0);
         next.setEnabled(page < lastPage());

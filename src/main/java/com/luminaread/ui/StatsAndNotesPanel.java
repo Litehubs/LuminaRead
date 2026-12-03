@@ -25,9 +25,9 @@ import javax.swing.plaf.basic.BasicSplitPaneUI;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
-import java.awt.Dimension;
 import java.io.File;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -94,12 +94,17 @@ public class StatsAndNotesPanel extends JPanel {
         splitPane = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, bookmarkPages, highlightPages);
         splitPane.setUI(new BasicSplitPaneUI());
         splitPane.setOpaque(false);
+        splitPane.setFocusable(true);
         splitPane.setDividerSize(10);
         splitPane.setResizeWeight(0.45);
-        splitPane.setBorder(BorderFactory.createEmptyBorder(0, 22, 20, 22));
+        splitPane.getAccessibleContext().setAccessibleName("Разделитель списков закладок и цитат");
         add(splitPane, BorderLayout.CENTER);
 
         applyTheme(currentTheme);
+    }
+
+    void focusSearch() {
+        search.requestFocusInWindow();
     }
 
     public void refreshData() {
@@ -189,11 +194,15 @@ public class StatsAndNotesPanel extends JPanel {
         btns.setOpaque(false);
 
         JButton goBtn = ModernUiFactory.createFlatButton("Перейти", currentTheme);
+        goBtn.getAccessibleContext().setAccessibleName("Перейти к закладке в книге «" + bm.getBookTitle() + "»");
+        goBtn.getAccessibleContext().setAccessibleDescription(bm.getLabel());
         goBtn.addActionListener(e -> onJumpToBookPosition.accept(bm.getBookId(),
                 new ReadingPosition(bm.getChapterIndex(), bm.getPageIndex(), bm.getScrollOffset(),
                         bm.getTextOffset(), bm.getId(), bm.getPdfPage())));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
+        delBtn.getAccessibleContext().setAccessibleName("Удалить закладку в книге «" + bm.getBookTitle() + "»");
+        delBtn.getAccessibleContext().setAccessibleDescription(bm.getLabel());
         delBtn.addActionListener(e -> {
             UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить удаление закладки.",
                     () -> storageService.removeBookmark(bm.getId()), this::refreshData);
@@ -227,10 +236,12 @@ public class StatsAndNotesPanel extends JPanel {
         btns.setOpaque(false);
 
         JButton goBtn = ModernUiFactory.createFlatButton("Открыть", currentTheme);
+        goBtn.getAccessibleContext().setAccessibleName("Открыть цитату из книги «" + hl.getBookTitle() + "»");
         goBtn.addActionListener(e -> onJumpToBookPosition.accept(hl.getBookId(),
                 new ReadingPosition(hl.getChapterIndex(), 0, 0, hl.getTextStart(), null)));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
+        delBtn.getAccessibleContext().setAccessibleName("Удалить цитату из книги «" + hl.getBookTitle() + "»");
         delBtn.addActionListener(e -> {
             UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить удаление цитаты.",
                     () -> storageService.removeHighlight(hl.getId()), this::refreshData);
@@ -279,9 +290,11 @@ public class StatsAndNotesPanel extends JPanel {
         ModernUiFactory.styleComboBox(collectionFilter, theme);
         searchLabel.setForeground(theme.getTextPrimary());
         matches.setForeground(theme.getTextSecondary());
+        splitPane.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createEmptyBorder(0, 22, 20, 22),
+                FocusCue.border(null, theme.getTextPrimary())));
         if (splitPane.getUI() instanceof BasicSplitPaneUI ui) {
-            ui.getDivider().setBackground(theme.getBorder());
-            ui.getDivider().setBorder(BorderFactory.createEmptyBorder());
+            ui.getDivider().setBackground(theme.getSurface());
+            ui.getDivider().setBorder(BorderFactory.createMatteBorder(0, 1, 0, 1, theme.getControlBorder()));
         }
         bookmarkPages.applyTheme(theme);
         highlightPages.applyTheme(theme);

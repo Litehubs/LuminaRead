@@ -48,6 +48,7 @@ final class ContinueReadingPanel extends JPanel {
         scroll.setOpaque(false);
         scroll.getViewport().setOpaque(false);
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.getAccessibleContext().setAccessibleName("Список для продолжения чтения");
         add(scroll);
     }
 
@@ -67,6 +68,7 @@ final class ContinueReadingPanel extends JPanel {
 
     void applyTheme(ThemePalette theme) {
         this.theme = theme;
+        ModernUiFactory.styleScrollPane(scroll, theme);
         rebuild();
     }
 

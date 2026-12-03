@@ -144,6 +144,8 @@ final class ReaderTypographyDialog {
         label.setLabelFor(control);
         if (control instanceof JComboBox<?> combo) {
             ModernUiFactory.styleComboBox(combo, theme);
+        } else if (control instanceof JCheckBox check) {
+            ModernUiFactory.styleCheckBox(check, theme);
         } else if (control instanceof JSlider slider) {
             ModernUiFactory.styleSlider(slider, theme);
             if (slider.getLabelTable() != null) {

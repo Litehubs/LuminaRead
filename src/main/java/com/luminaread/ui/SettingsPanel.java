@@ -15,11 +15,13 @@ import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -28,7 +30,9 @@ import java.awt.Font;
 import java.awt.GridLayout;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -41,6 +45,9 @@ public class SettingsPanel extends JPanel {
     private final JPanel mainContainer;
     private final JScrollPane mainScroll;
     private final JPanel themeButtonsGrid;
+    private final List<Consumer<ThemePalette>> themeStyles = new ArrayList<>();
+    private final JButton resetDefaults = ModernUiFactory.createFlatButton(
+            "Сбросить настройки по умолчанию", ThemePalette.byId(null));
     private final DownloadsSection downloads;
     private final BackupSection backups;
     private final YandexAuthService yandex = YandexAuthService.getInstance();
@@ -87,47 +94,62 @@ public class SettingsPanel extends JPanel {
         mainScroll.getVerticalScrollBar().setUnitIncrement(42);
         add(mainScroll, BorderLayout.CENTER);
 
+        setOpaque(false);
+        mainContainer.setOpaque(false);
+        mainScroll.setOpaque(false);
+        mainScroll.getViewport().setOpaque(false);
+        resetDefaults.addActionListener(e -> resetSettingsToDefaults());
+        buildSettings();
         applyTheme(currentTheme);
         yandex.addListener(authListener);
         updateAccountLabel(yandex.account());
     }
 
-    private void buildFullSettingsSections() {
+    private void buildSettings() {
         mainContainer.removeAll();
+        themeStyles.clear();
         ReaderSettings s = storageService.getSettings();
 
         JLabel pageTitle = new JLabel("Настройки и загрузки");
         pageTitle.setFont(ModernUiFactory.uiFont(Font.BOLD, 24));
-        pageTitle.setForeground(currentTheme.getTextPrimary());
+        themeStyles.add(theme -> pageTitle.setForeground(theme.getTextPrimary()));
         pageTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
         mainContainer.add(pageTitle);
         mainContainer.add(Box.createVerticalStrut(14));
 
-        downloads.applyTheme(currentTheme);
         mainContainer.add(downloads);
         mainContainer.add(Box.createVerticalStrut(16));
 
-        backups.applyTheme(currentTheme);
         mainContainer.add(backups);
         mainContainer.add(Box.createVerticalStrut(16));
 
+        addSection(buildAppearance(s));
+        addSection(buildTypography(s));
+        addSection(buildReaderControls(s));
+        addSection(buildAccount());
+    }
+
+    private void addSection(JPanel section) {
+        mainContainer.add(section);
+        mainContainer.add(Box.createVerticalStrut(16));
+    }
+
+    private JPanel buildAppearance(ReaderSettings s) {
         JPanel themeSection = createSectionCard("Тема оформления и защита зрения");
 
         JLabel themeHint = new JLabel("Выберите тему оформления:");
         themeHint.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        themeHint.setForeground(currentTheme.getTextSecondary());
+        themeStyles.add(theme -> themeHint.setForeground(theme.getTextSecondary()));
         themeHint.setAlignmentX(Component.LEFT_ALIGNMENT);
         themeSection.add(themeHint);
         themeSection.add(Box.createVerticalStrut(8));
 
-        rebuildThemeButtons();
+        buildThemeButtons();
         themeButtonsGrid.setAlignmentX(Component.LEFT_ALIGNMENT);
         themeButtonsGrid.setMaximumSize(new Dimension(920, 96));
         themeSection.add(themeButtonsGrid);
         JCheckBox reduceMotion = new JCheckBox("Отключить анимации", s.isReduceMotion());
-        reduceMotion.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        reduceMotion.setForeground(currentTheme.getTextPrimary());
-        reduceMotion.setOpaque(false);
+        themeStyles.add(theme -> ModernUiFactory.styleCheckBox(reduceMotion, theme));
         reduceMotion.setAlignmentX(Component.LEFT_ALIGNMENT);
         reduceMotion.addActionListener(e -> {
             s.setReduceMotion(reduceMotion.isSelected());
@@ -145,11 +167,11 @@ public class SettingsPanel extends JPanel {
         int currentBrightnessPct = (int) Math.round((1.0 - s.getDimmerOpacity()) * 100);
         JLabel brightValLbl = new JLabel("Яркость страницы: " + currentBrightnessPct + "%");
         brightValLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
-        brightValLbl.setForeground(currentTheme.getTextPrimary());
+        themeStyles.add(theme -> brightValLbl.setForeground(theme.getTextPrimary()));
 
         JSlider brightSlider = new JSlider(30, 100, Math.max(30, Math.min(100, currentBrightnessPct)));
         brightSlider.setPreferredSize(new Dimension(220, 26));
-        ModernUiFactory.styleSlider(brightSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(brightSlider, theme));
         brightValLbl.setLabelFor(brightSlider);
         brightSlider.addChangeListener(e -> {
             int val = brightSlider.getValue();
@@ -160,9 +182,7 @@ public class SettingsPanel extends JPanel {
         });
 
         JCheckBox warmFilterCheck = new JCheckBox("Тёплый светофильтр", s.isWarmEyeCareFilter());
-        warmFilterCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        warmFilterCheck.setForeground(currentTheme.getTextPrimary());
-        warmFilterCheck.setOpaque(false);
+        themeStyles.add(theme -> ModernUiFactory.styleCheckBox(warmFilterCheck, theme));
         warmFilterCheck.addActionListener(e -> {
             s.setWarmEyeCareFilter(warmFilterCheck.isSelected());
             saveSettings();
@@ -174,9 +194,10 @@ public class SettingsPanel extends JPanel {
         brightnessRow.add(warmFilterCheck);
         themeSection.add(brightnessRow);
 
-        mainContainer.add(themeSection);
-        mainContainer.add(Box.createVerticalStrut(16));
+        return themeSection;
+    }
 
+    private JPanel buildTypography(ReaderSettings s) {
         JPanel typoSection = createSectionCard("Шрифт и оформление страницы");
 
         JPanel typoGrid = new JPanel(new GridLayout(0, 2, 16, 10));
@@ -185,7 +206,7 @@ public class SettingsPanel extends JPanel {
         typoGrid.setMaximumSize(new Dimension(920, 320));
 
         var fontCombo = new BookFontPicker(s.getFontFamily());
-        ModernUiFactory.styleComboBox(fontCombo, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleComboBox(fontCombo, theme));
         fontCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         fontCombo.addActionListener(e -> {
             s.setFontFamily((String) fontCombo.getSelectedItem());
@@ -195,7 +216,7 @@ public class SettingsPanel extends JPanel {
 
         JLabel fontSizeLbl = createSettingLabel("Размер шрифта книги: " + s.getFontSize() + " пт");
         JSlider fontSizeSlider = new JSlider(12, 36, s.getFontSize());
-        ModernUiFactory.styleSlider(fontSizeSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(fontSizeSlider, theme));
         fontSizeLbl.setLabelFor(fontSizeSlider);
         fontSizeSlider.addChangeListener(e -> {
             s.setFontSize(fontSizeSlider.getValue());
@@ -210,7 +231,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> lineHeightCombo = new JComboBox<>(new String[]{
                 "1.2 — плотный", "1.4 — стандартный", "1.6 — комфортный", "1.8 — свободный", "2.0 — двойной"
         });
-        ModernUiFactory.styleComboBox(lineHeightCombo, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleComboBox(lineHeightCombo, theme));
         lineHeightCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         int lhIndex = (int) Math.round((s.getLineHeight() - 1.2) / 0.2);
         lineHeightCombo.setSelectedIndex(Math.max(0, Math.min(4, lhIndex)));
@@ -223,7 +244,7 @@ public class SettingsPanel extends JPanel {
 
         JLabel paraSpacingLbl = createSettingLabel("Отступ между абзацами: " + s.getParagraphSpacingPx() + " px");
         JSlider paraSpacingSlider = new JSlider(0, 32, s.getParagraphSpacingPx());
-        ModernUiFactory.styleSlider(paraSpacingSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(paraSpacingSlider, theme));
         paraSpacingLbl.setLabelFor(paraSpacingSlider);
         paraSpacingSlider.addChangeListener(e -> {
             s.setParagraphSpacingPx(paraSpacingSlider.getValue());
@@ -234,7 +255,7 @@ public class SettingsPanel extends JPanel {
 
         JLabel marginLbl = createSettingLabel("Боковые поля страницы: " + s.getHorizontalMarginPx() + " px");
         JSlider marginSlider = new JSlider(20, 180, s.getHorizontalMarginPx());
-        ModernUiFactory.styleSlider(marginSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(marginSlider, theme));
         marginLbl.setLabelFor(marginSlider);
         marginSlider.addChangeListener(e -> {
             s.setHorizontalMarginPx(marginSlider.getValue());
@@ -246,7 +267,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> alignCombo = new JComboBox<>(new String[]{
                 "По левому краю", "По ширине"
         });
-        ModernUiFactory.styleComboBox(alignCombo, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleComboBox(alignCombo, theme));
         alignCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         alignCombo.setSelectedIndex(s.getTextAlignment() == ReaderSettings.TextAlignment.LEFT ? 0 : 1);
         alignCombo.addActionListener(e -> {
@@ -260,7 +281,7 @@ public class SettingsPanel extends JPanel {
         JComboBox<String> modeCombo = new JComboBox<>(new String[]{
                 "Постранично", "Вертикальная прокрутка"
         });
-        ModernUiFactory.styleComboBox(modeCombo, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleComboBox(modeCombo, theme));
         modeCombo.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         modeCombo.setSelectedIndex(s.getReadingMode() == ReaderSettings.ReadingMode.PAGED ? 0 : 1);
         modeCombo.addActionListener(e -> {
@@ -272,36 +293,35 @@ public class SettingsPanel extends JPanel {
         });
 
         JCheckBox twoColCheck = new JCheckBox("Две страницы рядом", s.isTwoColumnSpread());
-        twoColCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        twoColCheck.setForeground(currentTheme.getTextPrimary());
-        twoColCheck.setOpaque(false);
+        themeStyles.add(theme -> ModernUiFactory.styleCheckBox(twoColCheck, theme));
         twoColCheck.addActionListener(e -> {
             s.setTwoColumnSpread(twoColCheck.isSelected());
             saveSettings();
             onSettingsUpdated.run();
         });
 
-        typoGrid.add(createSettingLabel("Гарнитура шрифта текста книги:"));
+        typoGrid.add(createSettingLabel("Гарнитура шрифта текста книги:", fontCombo));
         typoGrid.add(fontCombo);
         typoGrid.add(fontSizeLbl);
         typoGrid.add(fontSizeSlider);
-        typoGrid.add(createSettingLabel("Межстрочный интервал:"));
+        typoGrid.add(createSettingLabel("Межстрочный интервал:", lineHeightCombo));
         typoGrid.add(lineHeightCombo);
         typoGrid.add(paraSpacingLbl);
         typoGrid.add(paraSpacingSlider);
         typoGrid.add(marginLbl);
         typoGrid.add(marginSlider);
-        typoGrid.add(createSettingLabel("Выравнивание абзацев:"));
+        typoGrid.add(createSettingLabel("Выравнивание абзацев:", alignCombo));
         typoGrid.add(alignCombo);
-        typoGrid.add(createSettingLabel("Режим перелистывания:"));
+        typoGrid.add(createSettingLabel("Режим перелистывания:", modeCombo));
         typoGrid.add(modeCombo);
-        typoGrid.add(createSettingLabel("Книжный разворот:"));
+        typoGrid.add(createSettingLabel("Книжный разворот:", twoColCheck));
         typoGrid.add(twoColCheck);
 
         typoSection.add(typoGrid);
-        mainContainer.add(typoSection);
-        mainContainer.add(Box.createVerticalStrut(16));
+        return typoSection;
+    }
 
+    private JPanel buildReaderControls(ReaderSettings s) {
         JPanel controlSection = createSectionCard("Управление и чтение вслух");
 
         JPanel controlGrid = new JPanel(new GridLayout(0, 2, 16, 10));
@@ -311,7 +331,7 @@ public class SettingsPanel extends JPanel {
 
         JLabel autoScrollLbl = createSettingLabel("Скорость плавной автопрокрутки: " + s.getAutoScrollSpeed() + " px/с");
         JSlider autoScrollSlider = new JSlider(10, 180, s.getAutoScrollSpeed());
-        ModernUiFactory.styleSlider(autoScrollSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(autoScrollSlider, theme));
         autoScrollLbl.setLabelFor(autoScrollSlider);
         autoScrollSlider.addChangeListener(e -> {
             s.setAutoScrollSpeed(autoScrollSlider.getValue());
@@ -321,7 +341,7 @@ public class SettingsPanel extends JPanel {
 
         JLabel ttsRateLbl = createSettingLabel("Скорость чтения вслух: " + s.getTtsRateWpm() + " слов/мин");
         JSlider ttsRateSlider = new JSlider(100, 310, s.getTtsRateWpm());
-        ModernUiFactory.styleSlider(ttsRateSlider, currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleSlider(ttsRateSlider, theme));
         ttsRateLbl.setLabelFor(ttsRateSlider);
         ttsRateSlider.addChangeListener(e -> {
             s.setTtsRateWpm(ttsRateSlider.getValue());
@@ -330,18 +350,14 @@ public class SettingsPanel extends JPanel {
         });
 
         JCheckBox tapZonesCheck = new JCheckBox("Зоны нажатия для перелистывания", s.isTapZonesEnabled());
-        tapZonesCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        tapZonesCheck.setForeground(currentTheme.getTextPrimary());
-        tapZonesCheck.setOpaque(false);
+        themeStyles.add(theme -> ModernUiFactory.styleCheckBox(tapZonesCheck, theme));
         tapZonesCheck.addActionListener(e -> {
             s.setTapZonesEnabled(tapZonesCheck.isSelected());
             saveSettings();
         });
 
         JCheckBox statusZenCheck = new JCheckBox("Прогресс и часы в режиме Дзен", s.isShowStatusBarInReader());
-        statusZenCheck.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        statusZenCheck.setForeground(currentTheme.getTextPrimary());
-        statusZenCheck.setOpaque(false);
+        themeStyles.add(theme -> ModernUiFactory.styleCheckBox(statusZenCheck, theme));
         statusZenCheck.addActionListener(e -> {
             s.setShowStatusBarInReader(statusZenCheck.isSelected());
             saveSettings();
@@ -363,6 +379,7 @@ public class SettingsPanel extends JPanel {
         sysButtonsRow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JButton testTtsBtn = ModernUiFactory.createFlatButton("Проверить голос", currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleFlatButton(testTtsBtn, theme));
         testTtsBtn.addActionListener(e -> {
             if (ttsService.isSpeaking()) {
                 ttsService.stop();
@@ -373,19 +390,20 @@ public class SettingsPanel extends JPanel {
         });
 
         JButton clearCacheBtn = ModernUiFactory.createFlatButton("Очистить кэш картинок", currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.styleFlatButton(clearCacheBtn, theme));
         clearCacheBtn.addActionListener(e -> clearImageCache());
 
-        JButton resetDefaultsBtn = ModernUiFactory.createFlatButton("Сбросить настройки по умолчанию", currentTheme);
-        resetDefaultsBtn.addActionListener(e -> resetSettingsToDefaults());
+        themeStyles.add(theme -> ModernUiFactory.styleFlatButton(resetDefaults, theme));
 
         sysButtonsRow.add(testTtsBtn);
         sysButtonsRow.add(clearCacheBtn);
-        sysButtonsRow.add(resetDefaultsBtn);
+        sysButtonsRow.add(resetDefaults);
         controlSection.add(sysButtonsRow);
 
-        mainContainer.add(controlSection);
+        return controlSection;
+    }
 
-        mainContainer.add(Box.createVerticalStrut(16));
+    private JPanel buildAccount() {
         JPanel accountsSection = createSectionCard("Аккаунт Яндекс ID");
 
         JPanel accountInfoRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 14, 6));
@@ -394,38 +412,38 @@ public class SettingsPanel extends JPanel {
 
         updateAccountLabel(yandex.account());
         accountLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
-        accountLabel.setForeground(currentTheme.getTextPrimary());
+        themeStyles.add(theme -> accountLabel.setForeground(theme.getTextPrimary()));
 
         JButton manageAuthBtn = ModernUiFactory.createPrimaryButton("Управление аккаунтом", currentTheme);
+        themeStyles.add(theme -> ModernUiFactory.stylePrimaryButton(manageAuthBtn, theme));
         manageAuthBtn.addActionListener(e -> AuthDialog.show(this, currentTheme));
 
         accountInfoRow.add(accountLabel);
         accountInfoRow.add(manageAuthBtn);
 
         accountsSection.add(accountInfoRow);
-        mainContainer.add(accountsSection);
-
-        refreshDownloadsSection();
+        return accountsSection;
     }
 
-    private void rebuildThemeButtons() {
+    private void buildThemeButtons() {
         themeButtonsGrid.removeAll();
-        String activeId = storageService.getSettings().getThemeId();
         for (ThemePalette palette : ThemePalette.PRESETS.values()) {
-            boolean isCurrent = palette.getId().equals(activeId);
-            String label = isCurrent ? ("• " + palette.getDisplayName()) : palette.getDisplayName();
-            JButton btn = isCurrent
-                    ? ModernUiFactory.createPrimaryButton(label, currentTheme)
-                    : ModernUiFactory.createFlatButton(label, currentTheme);
-            btn.addActionListener(e -> {
+            JButton button = ModernUiFactory.createFlatButton(palette.getDisplayName(), currentTheme);
+            themeStyles.add(theme -> {
+                boolean selected = palette.getId().equals(theme.getId());
+                button.setText(selected ? "• " + palette.getDisplayName() : palette.getDisplayName());
+                button.getAccessibleContext().setAccessibleName(palette.getDisplayName());
+                button.getAccessibleContext().setAccessibleDescription(selected ? "Текущая тема" : null);
+                if (selected) ModernUiFactory.stylePrimaryButton(button, theme);
+                else ModernUiFactory.styleFlatButton(button, theme);
+            });
+            button.addActionListener(e -> {
                 storageService.getSettings().setThemeId(palette.getId());
                 saveSettings();
                 onThemeChangedGlobal.accept(palette);
             });
-            themeButtonsGrid.add(btn);
+            themeButtonsGrid.add(button);
         }
-        themeButtonsGrid.revalidate();
-        themeButtonsGrid.repaint();
     }
 
     public void refreshDownloadsSection() {
@@ -486,7 +504,10 @@ public class SettingsPanel extends JPanel {
         s.setAutoScrollSpeed(35);
         s.setTtsRateWpm(175);
         saveSettings();
+        boolean restoreFocus = resetDefaults.isFocusOwner();
+        buildSettings();
         onThemeChangedGlobal.accept(ThemePalette.byId("DAY_PAPER"));
+        if (restoreFocus) SwingUtilities.invokeLater(resetDefaults::requestFocusInWindow);
         onSettingsUpdated.run();
     }
 
@@ -498,15 +519,17 @@ public class SettingsPanel extends JPanel {
     private JPanel createSectionCard(String sectionTitle) {
         JPanel card = new JPanel();
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBackground(currentTheme.getCardBackground());
-        card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(currentTheme.getBorder(), 1, true),
-                BorderFactory.createEmptyBorder(16, 18, 16, 18)));
+        themeStyles.add(theme -> {
+            card.setBackground(theme.getCardBackground());
+            card.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(theme.getBorder(), 1, true),
+                    BorderFactory.createEmptyBorder(16, 18, 16, 18)));
+        });
         card.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel header = new JLabel(sectionTitle);
         header.setFont(ModernUiFactory.uiFont(Font.BOLD, 15));
-        header.setForeground(currentTheme.getAccentText());
+        themeStyles.add(theme -> header.setForeground(theme.getAccentText()));
         header.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         card.add(header);
@@ -517,18 +540,22 @@ public class SettingsPanel extends JPanel {
     private JLabel createSettingLabel(String text) {
         JLabel lbl = new JLabel(text);
         lbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        lbl.setForeground(currentTheme.getTextPrimary());
+        themeStyles.add(theme -> lbl.setForeground(theme.getTextPrimary()));
         return lbl;
+    }
+
+    private JLabel createSettingLabel(String text, JComponent control) {
+        JLabel label = createSettingLabel(text);
+        label.setLabelFor(control);
+        return label;
     }
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
-        setOpaque(false);
-        mainContainer.setOpaque(false);
-        mainScroll.setOpaque(false);
-        mainScroll.getViewport().setOpaque(false);
         ModernUiFactory.styleScrollPane(mainScroll, theme);
-        buildFullSettingsSections();
+        downloads.applyTheme(theme);
+        backups.applyTheme(theme);
+        themeStyles.forEach(style -> style.accept(theme));
         revalidate();
         repaint();
     }

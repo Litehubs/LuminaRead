@@ -5,7 +5,6 @@ import com.luminaread.util.WeightedCache;
 
 import javax.swing.AbstractListModel;
 import javax.swing.BorderFactory;
-import javax.swing.DefaultListCellRenderer;
 import javax.swing.Icon;
 import javax.swing.JList;
 import javax.swing.JScrollPane;
@@ -46,7 +45,7 @@ final class PdfThumbnails extends JScrollPane {
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setFixedCellHeight(THUMB_HEIGHT + 28);
         list.setFixedCellWidth(THUMB_WIDTH + 16);
-        list.setCellRenderer(new DefaultListCellRenderer() {
+        list.setCellRenderer(new ThemedListCellRenderer() {
             @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                                      boolean selected, boolean hasFocus) {
                 super.getListCellRendererComponent(list, value, index, selected, hasFocus);
@@ -114,6 +113,7 @@ final class PdfThumbnails extends JScrollPane {
         list.setSelectionBackground(theme.getAccent());
         list.setSelectionForeground(theme.getTextOnAccent());
         setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, theme.getBorder()));
+        ModernUiFactory.styleScrollPane(this, theme);
     }
 
     private void queue() {

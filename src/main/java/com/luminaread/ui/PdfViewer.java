@@ -14,13 +14,16 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridBagLayout;
 import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -69,7 +72,7 @@ final class PdfViewer extends JPanel {
         sheet.getAccessibleContext().setAccessibleName("Страница PDF");
         canvas.setBorder(BorderFactory.createEmptyBorder(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING));
         canvas.add(sheet);
-        pageScroll.setBorder(BorderFactory.createEmptyBorder());
+        FocusCue.follow(sheet, pageScroll);
         pageScroll.getVerticalScrollBar().setUnitIncrement(36);
         pageScroll.getHorizontalScrollBar().setUnitIncrement(36);
         bindScroll(KeyEvent.VK_UP, 0, pageScroll.getVerticalScrollBar(), -1);
@@ -156,6 +159,10 @@ final class PdfViewer extends JPanel {
         sheet.requestFocusInWindow();
     }
 
+    Rectangle pageViewportBounds(Component ancestor) {
+        return SwingUtilities.convertRectangle(pageScroll, pageScroll.getViewport().getBounds(), ancestor);
+    }
+
     private void bindScroll(int key, int modifiers, JScrollBar bar, int direction) {
         KeyStroke stroke = KeyStroke.getKeyStroke(key, modifiers);
         sheet.getInputMap().put(stroke, stroke);
@@ -170,7 +177,10 @@ final class PdfViewer extends JPanel {
         toolbar.setBackground(theme.getSurface());
         toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, theme.getBorder()));
         canvas.setBackground(theme.getBackdrop());
+        pageScroll.setBackground(theme.getBackdrop());
+        pageScroll.setBorder(FocusCue.border(null, theme.getTextPrimary(), sheet));
         pageScroll.getViewport().setBackground(theme.getBackdrop());
+        ModernUiFactory.styleScrollPane(pageScroll, theme);
         sheet.setForeground(theme.getTextPrimary());
         position.setForeground(theme.getTextPrimary());
         scaleLabel.setForeground(theme.getTextPrimary());

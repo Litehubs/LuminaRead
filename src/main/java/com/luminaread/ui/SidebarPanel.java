@@ -36,6 +36,8 @@ final class SidebarPanel extends JPanel {
     private ThemePalette theme;
     private Color selectedFill;
     private Color hoverFill;
+    private Color selectedHoverFill;
+    private Color selectedMark;
     private Color lowerBackground;
 
     SidebarPanel(Consumer<String> navigate) {
@@ -79,6 +81,9 @@ final class SidebarPanel extends JPanel {
         Color background = tint(theme.getSurface(), theme.getBackground(), 65);
         selectedFill = tint(background, theme.getAccent(), 18);
         hoverFill = tint(background, theme.getTextPrimary(), 13);
+        selectedHoverFill = tint(selectedFill, theme.getTextPrimary(), 8);
+        selectedMark = UiColors.withContrast(theme.getAccent(), theme.getTextPrimary(), 3,
+                selectedFill, selectedHoverFill);
         lowerBackground = tint(background, theme.getAccent(), 9);
         setBackground(background);
         setBorder(BorderFactory.createCompoundBorder(
@@ -149,6 +154,7 @@ final class SidebarPanel extends JPanel {
             setBorder(BorderFactory.createEmptyBorder(0, 13, 0, 8));
             setOpaque(false);
             setContentAreaFilled(false);
+            setFocusable(true);
             setFocusPainted(false);
             setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             addFocusListener(new FocusAdapter() {
@@ -189,12 +195,12 @@ final class SidebarPanel extends JPanel {
             float strength = getModel().isArmed() && getModel().isPressed() ? 1f : hover.strength();
             if (isSelected() || strength > 0) {
                 Color base = isSelected() ? selectedFill : SidebarPanel.this.getBackground();
-                Color highlight = isSelected() ? tint(selectedFill, theme.getTextPrimary(), 8) : hoverFill;
+                Color highlight = isSelected() ? selectedHoverFill : hoverFill;
                 g.setColor(UiColors.mix(base, highlight, strength));
                 g.fillRoundRect(0, 1, getWidth(), getHeight() - 2, 13, 13);
             }
             if (isSelected()) {
-                g.setColor(theme.getAccent());
+                g.setColor(selectedMark);
                 g.fillRoundRect(3, (getHeight() - 17) / 2, 3, 17, 3, 3);
             }
             if (FocusCue.visible(this)) {

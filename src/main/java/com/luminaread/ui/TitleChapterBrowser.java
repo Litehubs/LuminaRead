@@ -2,6 +2,8 @@ package com.luminaread.ui;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.function.IntConsumer;
@@ -20,11 +22,10 @@ final class TitleChapterBrowser extends JPanel {
         this.filter = filter;
         setOpaque(false);
 
-        DefaultListCellRenderer renderer = new DefaultListCellRenderer();
-        renderer.putClientProperty("html.disable", Boolean.TRUE);
-        chapters.setCellRenderer(renderer);
+        chapters.setCellRenderer(new ThemedListCellRenderer());
         chapters.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         chapters.setFixedCellHeight(38);
+        chapters.getAccessibleContext().setAccessibleName("Главы");
         chapters.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent event) {
@@ -50,8 +51,15 @@ final class TitleChapterBrowser extends JPanel {
                 openChapter.accept(Math.max(0, chapters.getSelectedIndex()));
             }
         });
+        chapters.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "readChapter");
+        chapters.getActionMap().put("readChapter", new AbstractAction() {
+            @Override public void actionPerformed(ActionEvent event) {
+                read.doClick(0);
+            }
+        });
 
         scroll = new JScrollPane(chapters);
+        FocusCue.follow(chapters, scroll);
         SmoothScrollUtil.enhance(scroll);
         add(header, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
@@ -72,5 +80,7 @@ final class TitleChapterBrowser extends JPanel {
         }
         ModernUiFactory.stylePrimaryButton(read, theme);
         ModernUiFactory.styleScrollPane(scroll, theme);
+        scroll.getViewport().setBackground(theme.getCardBackground());
+        scroll.setBorder(FocusCue.border(theme.getControlBorder(), theme.getTextPrimary(), chapters));
     }
 }

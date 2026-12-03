@@ -80,8 +80,7 @@ final class CollectionDialogs {
             var check = new JCheckBox();
             check.putClientProperty("html.disable", true);
             check.setText(collection.name());
-            check.setOpaque(false);
-            check.setForeground(palette.getTextPrimary());
+            ModernUiFactory.styleCheckBox(check, palette);
             check.setSelected(collection.bookIds().contains(book.getId()));
             options.put(collection.id(), check);
             list.add(check);

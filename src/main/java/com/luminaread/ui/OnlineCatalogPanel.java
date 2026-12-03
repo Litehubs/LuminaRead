@@ -39,6 +39,7 @@ public class OnlineCatalogPanel extends JPanel {
     private final JComboBox<String> langCombo;
     private final JTextField customUrlField;
     private final JPanel resultsListPanel;
+    private final JScrollPane resultsScroll;
     private final JLabel statusLabel;
     private final JLabel queryLabel = new JLabel("Книга или автор:");
     private final JLabel urlLabel = new JLabel("Адрес каталога или файла:");
@@ -54,7 +55,6 @@ public class OnlineCatalogPanel extends JPanel {
     private boolean disposed;
     private long catalogGeneration;
     private final LatestSwingRequest<SearchResult> catalogRequests = new LatestSwingRequest<>();
-    private List<OnlineBookItem> displayedBooks;
 
     private ThemePalette currentTheme;
 
@@ -136,7 +136,7 @@ public class OnlineCatalogPanel extends JPanel {
         resultsListPanel.setOpaque(false);
         resultsListPanel.setBorder(BorderFactory.createEmptyBorder(14, 22, 22, 22));
 
-        JScrollPane resultsScroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(resultsListPanel));
+        resultsScroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(resultsListPanel));
         resultsScroll.setHorizontalScrollBarPolicy(javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
         resultsScroll.setBorder(BorderFactory.createEmptyBorder());
         resultsScroll.setOpaque(false);
@@ -151,10 +151,10 @@ public class OnlineCatalogPanel extends JPanel {
 
         statusLabel = ModernUiFactory.plainTextLabel("Введите название книги или имя автора.");
         statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        searchProgressBar = progressBar();
+        searchProgressBar = progressBar("Ход поиска книг");
         footer.add(statusRow(statusLabel, searchProgressBar));
 
-        downloadProgressBar = progressBar();
+        downloadProgressBar = progressBar("Ход скачивания книги");
         downloadStatusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
         downloadStatusLabel.setVisible(false);
         footer.add(statusRow(downloadStatusLabel, downloadProgressBar));
@@ -172,8 +172,9 @@ public class OnlineCatalogPanel extends JPanel {
         return row;
     }
 
-    private static JProgressBar progressBar() {
+    private static JProgressBar progressBar(String name) {
         JProgressBar bar = new JProgressBar(0, 100);
+        bar.getAccessibleContext().setAccessibleName(name);
         bar.setStringPainted(true);
         bar.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         bar.setPreferredSize(new Dimension(180, 22));
@@ -267,7 +268,6 @@ public class OnlineCatalogPanel extends JPanel {
     }
 
     private void renderBookCards(List<OnlineBookItem> items) {
-        displayedBooks = items;
         resultsListPanel.removeAll();
         if (items != null && items.isEmpty()) {
             JLabel empty = new JLabel("По вашему запросу ничего не найдено");
@@ -277,7 +277,7 @@ public class OnlineCatalogPanel extends JPanel {
             resultsListPanel.add(empty);
         } else if (items != null) {
             for (OnlineBookItem item : items) {
-                resultsListPanel.add(createOnlineBookCard(item));
+                resultsListPanel.add(new OnlineBookCard(item));
                 resultsListPanel.add(Box.createVerticalStrut(12));
             }
         }
@@ -285,61 +285,75 @@ public class OnlineCatalogPanel extends JPanel {
         resultsListPanel.repaint();
     }
 
-    private JPanel createOnlineBookCard(OnlineBookItem item) {
-        BookCard card = new BookCard(12, currentTheme.getTextSecondary());
-        card.setLayout(new BorderLayout(12, 8));
-        card.setAlignmentX(Component.LEFT_ALIGNMENT);
-        card.setBackground(currentTheme.getCardBackground());
-        card.setCardBorder(currentTheme.getBorder());
-        card.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+    private final class OnlineBookCard extends BookCard {
+        private final JLabel title;
+        private final JLabel metadata;
+        private final JLabel summary;
+        private final JPanel downloads = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
 
-        JPanel textCol = new JPanel();
-        textCol.setLayout(new BoxLayout(textCol, BoxLayout.Y_AXIS));
-        textCol.setOpaque(false);
+        private OnlineBookCard(OnlineBookItem item) {
+            super(12, currentTheme.getTextSecondary());
+            setLayout(new BorderLayout(12, 8));
+            setAlignmentX(Component.LEFT_ALIGNMENT);
+            setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
 
-        JLabel titleLbl = ModernUiFactory.plainTextLabel(item.getTitle());
-        titleLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 15));
-        titleLbl.setForeground(currentTheme.getTextPrimary());
-        titleLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+            JPanel text = new JPanel();
+            text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+            text.setOpaque(false);
 
-        JLabel metaLbl = ModernUiFactory.plainTextLabel(item.getAuthor() + "  •  Источник: " + item.getSourceName()
-                + "  •  Язык: " + item.getLanguage());
-        metaLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        metaLbl.setForeground(currentTheme.getTextSecondary());
-        metaLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
+            title = ModernUiFactory.plainTextLabel(item.getTitle());
+            title.setFont(ModernUiFactory.uiFont(Font.BOLD, 15));
+            title.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        textCol.add(titleLbl);
-        textCol.add(Box.createVerticalStrut(4));
-        textCol.add(metaLbl);
+            metadata = ModernUiFactory.plainTextLabel(item.getAuthor() + "  •  Источник: " + item.getSourceName()
+                    + "  •  Язык: " + item.getLanguage());
+            metadata.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+            metadata.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        if (!item.getSummary().isBlank()) {
-            String shortSum = item.getSummary().length() > 280
-                    ? item.getSummary().substring(0, 280) + "..."
-                    : item.getSummary();
-            JLabel sumLbl = new JLabel("<html><p style='width:620px;'>"
-                    + com.luminaread.util.HtmlSanitizer.escapeHtml(shortSum) + "</p></html>");
-            sumLbl.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
-            sumLbl.setForeground(currentTheme.getTextSecondary());
-            sumLbl.setAlignmentX(Component.LEFT_ALIGNMENT);
-            textCol.add(Box.createVerticalStrut(6));
-            textCol.add(sumLbl);
+            text.add(title);
+            text.add(Box.createVerticalStrut(4));
+            text.add(metadata);
+
+            if (item.getSummary().isBlank()) {
+                summary = null;
+            } else {
+                String shortSummary = item.getSummary().length() > 280
+                        ? item.getSummary().substring(0, 280) + "..." : item.getSummary();
+                summary = new JLabel("<html><p style='width:620px;'>"
+                        + com.luminaread.util.HtmlSanitizer.escapeHtml(shortSummary) + "</p></html>");
+                summary.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
+                summary.setAlignmentX(Component.LEFT_ALIGNMENT);
+                text.add(Box.createVerticalStrut(6));
+                text.add(summary);
+            }
+
+            applyTheme(currentTheme);
+            downloads.setOpaque(false);
+            for (Map.Entry<String, String> download : item.getDownloadLinks().entrySet()) {
+                String format = download.getKey();
+                String url = download.getValue();
+                JButton button = ModernUiFactory.createPrimaryButton("Скачать " + format, currentTheme);
+                button.getAccessibleContext().setAccessibleName(button.getText() + " — " + item.getTitle());
+                button.addActionListener(e -> downloadAndImportBook(url, item.getTitle(), format));
+                downloads.add(button);
+            }
+
+            add(text, BorderLayout.CENTER);
+            add(downloads, BorderLayout.SOUTH);
+            setMaximumSize(new Dimension(Integer.MAX_VALUE, getPreferredSize().height));
         }
 
-        JPanel downloadButtonsPanel = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
-        downloadButtonsPanel.setOpaque(false);
-
-        for (Map.Entry<String, String> dl : item.getDownloadLinks().entrySet()) {
-            String fmt = dl.getKey();
-            String url = dl.getValue();
-            JButton dlBtn = ModernUiFactory.createPrimaryButton("Скачать " + fmt, currentTheme);
-            dlBtn.addActionListener(e -> downloadAndImportBook(url, item.getTitle(), fmt));
-            downloadButtonsPanel.add(dlBtn);
+        private void applyTheme(ThemePalette theme) {
+            setBackground(theme.getCardBackground());
+            setCardBorder(theme.getBorder());
+            setHoverColor(theme.getTextSecondary());
+            title.setForeground(theme.getTextPrimary());
+            metadata.setForeground(theme.getTextSecondary());
+            if (summary != null) summary.setForeground(theme.getTextSecondary());
+            for (Component component : downloads.getComponents()) {
+                if (component instanceof JButton button) ModernUiFactory.stylePrimaryButton(button, theme);
+            }
         }
-
-        card.add(textCol, BorderLayout.CENTER);
-        card.add(downloadButtonsPanel, BorderLayout.SOUTH);
-        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, card.getPreferredSize().height));
-        return card;
     }
 
     private void downloadAndImportBook(String url, String title, String formatHint) {
@@ -399,6 +413,10 @@ public class OnlineCatalogPanel extends JPanel {
         ModernUiFactory.styleFlatButton(directDownloadBtn, theme);
         ModernUiFactory.styleProgressBar(searchProgressBar, theme);
         ModernUiFactory.styleProgressBar(downloadProgressBar, theme);
-        if (displayedBooks != null) renderBookCards(displayedBooks);
+        ModernUiFactory.styleScrollPane(resultsScroll, theme);
+        for (Component result : resultsListPanel.getComponents()) {
+            if (result instanceof OnlineBookCard card) card.applyTheme(theme);
+            else if (result instanceof JLabel empty) empty.setForeground(theme.getTextPrimary());
+        }
     }
 }

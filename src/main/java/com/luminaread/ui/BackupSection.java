@@ -93,7 +93,7 @@ final class BackupSection extends JPanel {
         title.setForeground(theme.getTextPrimary());
         status.setForeground(theme.getTextSecondary());
         restoreStatus.setForeground(theme.getTextSecondary());
-        includeBooks.setForeground(theme.getTextPrimary());
+        ModernUiFactory.styleCheckBox(includeBooks, theme);
         ModernUiFactory.stylePrimaryButton(export, theme);
         ModernUiFactory.styleFlatButton(restore, theme);
         ModernUiFactory.styleFlatButton(retry, theme);

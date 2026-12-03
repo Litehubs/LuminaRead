@@ -28,7 +28,9 @@ import java.awt.GridLayout;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.io.File;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -42,13 +44,14 @@ public class LibraryPanel extends JPanel {
     private String activeShelfFilter = "ALL";
     private String activeSortMode = "RECENT";
 
-    private final JPanel filterBar;
+    private final Map<String, JButton> shelfFilters = new LinkedHashMap<>();
     private final JTextField searchField;
     private final JLabel searchLabel = new JLabel("Поиск:");
     private final JComboBox<String> sortCombo;
     private final JButton addFileBtn = new JButton("Открыть файл");
     private final JButton importFolderBtn = new JButton("Импорт папки");
     private final JButton onlineBtn = new JButton("Скачать книги");
+    private final JButton manageCollections;
     private static final int PAGE_SIZE = 12;
     private static final int TWO_COLUMN_WIDTH = 1120;
     private final JPanel pageBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
@@ -131,9 +134,18 @@ public class LibraryPanel extends JPanel {
         topToolbar.add(leftActions);
         topToolbar.add(rightSearch);
 
-        filterBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
+        JPanel filterBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
         filterBar.setOpaque(false);
         filterBar.setBorder(BorderFactory.createEmptyBorder(0, 22, 8, 22));
+        addShelfFilterButton(filterBar, "Все книги", "ALL");
+        addShelfFilterButton(filterBar, "Читаю сейчас", "READING");
+        addShelfFilterButton(filterBar, "Избранное", "FAVORITES");
+        addShelfFilterButton(filterBar, "Прочитано", "FINISHED");
+        filterBar.add(collectionFilter);
+        manageCollections = ModernUiFactory.createFlatButton("Коллекции…", currentTheme);
+        manageCollections.getAccessibleContext().setAccessibleName("Коллекции: управление коллекциями");
+        manageCollections.addActionListener(event -> collections.manage(collectionFilter.selectedId()));
+        filterBar.add(manageCollections);
 
         JPanel headerContainer = new JPanel(new BorderLayout());
         headerContainer.setOpaque(false);
@@ -168,8 +180,10 @@ public class LibraryPanel extends JPanel {
         });
         add(gridScrollPane, BorderLayout.CENTER);
 
-        previousPage.addActionListener(e -> turnPage(page - 1));
-        nextPage.addActionListener(e -> turnPage(page + 1));
+        previousPage.getAccessibleContext().setAccessibleName("Назад: предыдущая страница полки");
+        nextPage.getAccessibleContext().setAccessibleName("Дальше: следующая страница полки");
+        previousPage.addActionListener(e -> turnPageFromButton(page - 1, previousPage, nextPage));
+        nextPage.addActionListener(e -> turnPageFromButton(page + 1, nextPage, previousPage));
         pageBar.setOpaque(false);
         pageBar.add(previousPage);
         pageBar.add(pageLabel);
@@ -247,34 +261,25 @@ public class LibraryPanel extends JPanel {
         super.removeNotify();
     }
 
-    private void rebuildFilterButtons() {
-        filterBar.removeAll();
-        addShelfFilterButton("Все книги", "ALL");
-        addShelfFilterButton("Читаю сейчас", "READING");
-        addShelfFilterButton("Избранное", "FAVORITES");
-        addShelfFilterButton("Прочитано", "FINISHED");
-        filterBar.add(collectionFilter);
-        var manage = ModernUiFactory.createFlatButton("Коллекции…", currentTheme);
-        manage.getAccessibleContext().setAccessibleName("Управлять коллекциями");
-        manage.addActionListener(event -> collections.manage(collectionFilter.selectedId()));
-        filterBar.add(manage);
-        filterBar.revalidate();
-        filterBar.repaint();
-    }
-
-    private void addShelfFilterButton(String label, String code) {
-        boolean active = code.equals(activeShelfFilter);
-        JButton btn = active
-                ? ModernUiFactory.createPrimaryButton(label, currentTheme)
-                : ModernUiFactory.createFlatButton(label, currentTheme);
-        btn.addActionListener(e -> {
+    private void addShelfFilterButton(JPanel filterBar, String label, String code) {
+        JButton button = ModernUiFactory.createFlatButton(label, currentTheme);
+        button.addActionListener(e -> {
             activeShelfFilter = code;
-            int index = filterBar.getComponentZOrder(btn);
-            rebuildFilterButtons();
-            filterBar.getComponent(index).requestFocusInWindow();
+            styleShelfFilters();
             refreshResults();
         });
-        filterBar.add(btn);
+        shelfFilters.put(code, button);
+        filterBar.add(button);
+    }
+
+    private void styleShelfFilters() {
+        shelfFilters.forEach((code, button) -> {
+            boolean active = code.equals(activeShelfFilter);
+            button.setSelected(active);
+            button.setFont(ModernUiFactory.uiFont(active ? Font.BOLD : Font.PLAIN, 13));
+            if (active) ModernUiFactory.stylePrimaryButton(button, currentTheme);
+            else ModernUiFactory.styleFlatButton(button, currentTheme);
+        });
     }
 
     public void refreshBooksGrid() {
@@ -295,6 +300,12 @@ public class LibraryPanel extends JPanel {
         gridScrollPane.getVerticalScrollBar().setValue(0);
     }
 
+    private void turnPageFromButton(int target, JButton source, JButton other) {
+        boolean hadFocus = source.isFocusOwner();
+        turnPage(target);
+        if (hadFocus && !source.isEnabled()) other.requestFocusInWindow();
+    }
+
     private int columnCount(int bookCount) {
         return bookCount > 1 && gridScrollPane.getViewport().getWidth() >= TWO_COLUMN_WIDTH ? 2 : 1;
     }
@@ -308,6 +319,7 @@ public class LibraryPanel extends JPanel {
         previousPage.setEnabled(page > 0);
         nextPage.setEnabled(page < lastPage());
         pageLabel.setText((page + 1) + " / " + (lastPage() + 1));
+        pageLabel.getAccessibleContext().setAccessibleName("Страница полки " + (page + 1) + " из " + (lastPage() + 1));
         pageBar.setVisible(results.size() > PAGE_SIZE);
 
         if (books.isEmpty()) {
@@ -364,6 +376,7 @@ public class LibraryPanel extends JPanel {
         ModernUiFactory.styleProgressBar(progressBar, currentTheme);
         progressBar.setValue((int) Math.round(book.getProgressPercent()));
         progressBar.setStringPainted(true);
+        progressBar.getAccessibleContext().setAccessibleName("Прогресс чтения: «" + book.getTitle() + "»");
         progressBar.setFont(ModernUiFactory.uiFont(Font.PLAIN, 11));
         progressBar.setPreferredSize(new Dimension(240, 18));
         progressBar.setMaximumSize(new Dimension(320, 18));
@@ -375,20 +388,25 @@ public class LibraryPanel extends JPanel {
 
         JButton readBtn = ModernUiFactory.createPrimaryButton(
                 book.getProgressPercent() > 0.5 ? "Продолжить чтение" : "Читать", currentTheme);
+        readBtn.getAccessibleContext().setAccessibleName(readBtn.getText() + ": «" + book.getTitle() + "»");
         readButtons.put(book.getId(), readBtn);
         readBtn.addActionListener(e -> onOpenBook.accept(book, coverLabel));
 
         JButton favBtn = ModernUiFactory.createFlatButton(
                 book.isFavorite() ? "В избранном" : "В избранное", currentTheme);
+        favBtn.getAccessibleContext().setAccessibleName(favBtn.getText() + ": «" + book.getTitle() + "»");
+        favBtn.getAccessibleContext().setAccessibleDescription(book.isFavorite() ? "Убрать из избранного" : "Добавить в избранное");
         favBtn.addActionListener(e -> {
             UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить изменение избранного.",
                     () -> storageService.toggleFavorite(book.getId()), this::refreshBooksGrid);
         });
 
         JButton infoBtn = ModernUiFactory.createFlatButton("О книге", currentTheme);
+        infoBtn.getAccessibleContext().setAccessibleName("О книге «" + book.getTitle() + "»");
         infoBtn.addActionListener(e -> showBookDetailsDialog(book));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
+        delBtn.getAccessibleContext().setAccessibleName("Удалить книгу «" + book.getTitle() + "» из библиотеки");
         delBtn.addActionListener(e -> {
             int ans = JOptionPane.showConfirmDialog(this,
                     "Убрать книгу «" + book.getTitle() + "» из библиотеки?",
@@ -437,6 +455,11 @@ public class LibraryPanel extends JPanel {
         var details = new javax.swing.JTextArea(message, 12, 54);
         details.setBackground(currentTheme.getCardBackground());
         details.setForeground(currentTheme.getTextPrimary());
+        details.setCaretColor(currentTheme.getTextPrimary());
+        details.setSelectionColor(currentTheme.getAccent());
+        details.setSelectedTextColor(currentTheme.getTextOnAccent());
+        details.setBorder(FocusCue.border(currentTheme.getControlBorder(), currentTheme.getTextPrimary()));
+        details.getAccessibleContext().setAccessibleName("Информация о книге «" + book.getTitle() + "»");
         details.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         details.setEditable(false);
         details.setLineWrap(true);
@@ -473,7 +496,10 @@ public class LibraryPanel extends JPanel {
         ModernUiFactory.styleFlatButton(onlineBtn, theme);
         ModernUiFactory.styleFlatButton(previousPage, theme);
         ModernUiFactory.styleFlatButton(nextPage, theme);
-        rebuildFilterButtons();
+        ModernUiFactory.styleFlatButton(manageCollections, theme);
+        ModernUiFactory.styleScrollPane(gridScrollPane, theme);
+        bookImport.applyTheme(theme);
+        styleShelfFilters();
         refreshBooksGrid();
     }
 }
