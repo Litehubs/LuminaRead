@@ -698,7 +698,12 @@ public class ReaderPanel extends JPanel {
         if (closing || !pdfView || currentBook == null || currentContent == null) return;
         int direction = Integer.compare(page, currentBook.getPdfPage());
         if (direction == 0) return;
-        pageSurface.change(MotionSurface.Effect.PAGE, direction, () -> pdfViewer.showPage(page));
+        if (pdfViewer.isContinuous()) {
+            pageSurface.cancelTransition();
+            pdfViewer.showPage(page);
+        } else {
+            pageSurface.change(MotionSurface.Effect.PAGE, direction, () -> pdfViewer.showPage(page));
+        }
         savePdfPage(page);
     }
 

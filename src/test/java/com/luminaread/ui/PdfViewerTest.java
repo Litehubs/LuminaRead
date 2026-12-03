@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -158,6 +159,53 @@ class PdfViewerTest {
                 assertFalse(scroll.getVerticalScrollBar().isVisible());
                 selectZoom(zoom, "По ширине");
                 assertEquals(fittedWidth, sheet.getIcon().getIconWidth());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(viewer[0]::close);
+        }
+    }
+
+    @Test
+    void jumpingToAShortSheetKeepsItCurrentWhenScrollingOrZooming(@TempDir Path temp) throws Exception {
+        Path file = temp.resolve("wide.pdf");
+        try (var document = new PDDocument()) {
+            for (int page = 0; page < 10; page++) document.addPage(new PDPage(new PDRectangle(1600, 200)));
+            document.save(file.toFile());
+        }
+
+        var laidOut = new CountDownLatch(1);
+        var requests = new ArrayList<Integer>();
+        PdfViewer[] viewer = new PdfViewer[1];
+        SwingUtilities.invokeAndWait(() -> {
+            viewer[0] = new PdfViewer(requests::add);
+            viewer[0].setSize(700, 500);
+            viewer[0].doLayout();
+            viewer[0].open(file, 10, 4);
+            find(viewer[0], JCheckBox.class, "Вертикальная прокрутка").doClick(0);
+            viewer[0].doLayout();
+            var strip = find(viewer[0], JScrollPane.class, "Область непрерывного просмотра PDF");
+            strip.getViewport().addChangeListener(event -> {
+                if (strip.getViewport().getViewSize().height > 700) laidOut.countDown();
+            });
+        });
+
+        try {
+            assertTrue(laidOut.await(20, TimeUnit.SECONDS), "Continuous PDF was not laid out");
+            SwingUtilities.invokeAndWait(() -> {
+                var strip = find(viewer[0], JScrollPane.class, "Область непрерывного просмотра PDF");
+                var field = find(viewer[0], JTextField.class, "Номер страницы PDF");
+                var zoom = find(viewer[0], JComboBox.class, "Масштаб PDF");
+                int y = strip.getVerticalScrollBar().getValue();
+                assertTrue(y > 0);
+                strip.getVerticalScrollBar().setValue(y + 1);
+                assertEquals("5", field.getText());
+                selectZoom(zoom, "150%");
+                assertEquals("5", field.getText());
+                assertTrue(requests.isEmpty());
+                field.postActionEvent();
+                strip.getVerticalScrollBar().setValue(0);
+                assertEquals(List.of(0), requests);
+                assertEquals("1", field.getText());
             });
         } finally {
             SwingUtilities.invokeAndWait(viewer[0]::close);

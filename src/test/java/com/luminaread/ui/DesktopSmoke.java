@@ -22,6 +22,7 @@ import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 
 import javax.swing.Icon;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JDialog;
@@ -30,9 +31,11 @@ import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.table.JTableHeader;
@@ -43,6 +46,7 @@ import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseWheelEvent;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.io.File;
@@ -307,6 +311,9 @@ public final class DesktopSmoke {
         onEdt(() -> thumbnails.setSelectedIndex(1));
         await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "jump from the thumbnail to page two");
 
+        var scan = storage.getAllBooks().stream().filter(b -> "Скан с пробелами".equals(b.getTitle())).findFirst().orElseThrow();
+        verifyContinuousPdf(reader, scan, thumbnails);
+
         SwingUtilities.invokeLater(() -> button(reader, "+ Закладка").doClick());
         await(() -> inputDialog() != null, "open the PDF bookmark dialog");
         onEdt(() -> {
@@ -316,9 +323,63 @@ public final class DesktopSmoke {
         });
         await(() -> dialog("Закладка") != null, "save the PDF bookmark");
         onEdt(() -> dialog("Закладка").dispose());
-        var scan = storage.getAllBooks().stream().filter(b -> "Скан с пробелами".equals(b.getTitle())).findFirst().orElseThrow();
         require(scan.getPdfPage() == 1, "The reader did not record the physical page");
         return scan.getId();
+    }
+
+    private static void verifyContinuousPdf(ReaderPanel reader, Book scan, JList<?> thumbnails) throws Exception {
+        var viewer = find(reader, PdfViewer.class);
+        var continuous = find(viewer, JCheckBox.class, "Вертикальная прокрутка");
+        var scale = find(viewer, JComboBox.class, "Масштаб PDF");
+        var zoomOut = find(viewer, JButton.class, "Уменьшить масштаб PDF");
+        var zoomIn = find(viewer, JButton.class, "Увеличить масштаб PDF");
+        require(continuous != null && scale != null && zoomOut != null && zoomIn != null,
+                "Missing continuous PDF or zoom controls");
+
+        onEdt(() -> continuous.doClick(0));
+        var scroll = find(viewer, JScrollPane.class, "Область непрерывного просмотра PDF");
+        require(scroll != null, "Missing continuous PDF viewport");
+        var viewport = scroll.getViewport();
+        var vertical = scroll.getVerticalScrollBar();
+        await(() -> continuous.isSelected() && zoomOut.isShowing() && zoomIn.isShowing()
+                && pdfPageNumberShows(viewer, "2 / 2")
+                && viewportShows(viewport, 0.5, Color.BLUE), "enable continuous PDF at the current page");
+
+        int[] documentHeight = new int[1];
+        onEdt(() -> {
+            documentHeight[0] = vertical.getMaximum();
+            zoomOut.doClick(0);
+        });
+        await(() -> !"200%".equals(String.valueOf(scale.getSelectedItem()))
+                && vertical.getMaximum() < documentHeight[0] && pdfPageNumberShows(viewer, "2 / 2")
+                && viewportShows(viewport, 0.5, Color.BLUE), "zoom out without leaving the current PDF page");
+        onEdt(() -> zoomIn.doClick(0));
+        await(() -> "200%".equals(String.valueOf(scale.getSelectedItem()))
+                && vertical.getMaximum() == documentHeight[0] && pdfPageNumberShows(viewer, "2 / 2")
+                && viewportShows(viewport, 0.5, Color.BLUE), "zoom in without leaving the current PDF page");
+
+        onEdt(() -> vertical.setValue(vertical.getMinimum()));
+        await(() -> pdfPageNumberShows(viewer, "1 / 2") && viewportShows(viewport, 0.5, Color.RED)
+                && thumbnails.getSelectedIndex() == 0 && scan.getPdfPage() == 0, "scroll back to the first PDF page");
+        onEdt(() -> submitPdfPage(viewer, "2"));
+        await(() -> pdfPageNumberShows(viewer, "2 / 2") && viewportShows(viewport, 0.5, Color.BLUE),
+                "jump by page number in continuous PDF");
+        onEdt(() -> vertical.setValue(vertical.getValue() - 5 * vertical.getVisibleAmount() / 8));
+        await(() -> pdfPageNumberShows(viewer, "1 / 2") && viewportShows(viewport, 0.25, Color.RED)
+                && viewportShows(viewport, 0.75, Color.BLUE), "display both PDF pages across the scroll boundary");
+        onEdt(() -> scroll.dispatchEvent(new MouseWheelEvent(scroll, MouseWheelEvent.MOUSE_WHEEL,
+                System.currentTimeMillis(), 0, scroll.getWidth() / 2, scroll.getHeight() / 2,
+                0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 6)));
+        await(() -> pdfPageNumberShows(viewer, "2 / 2") && viewportShows(viewport, 0.5, Color.BLUE)
+                && thumbnails.getSelectedIndex() == 1 && scan.getPdfPage() == 1, "wheel scroll into the second PDF page");
+        onEdt(() -> vertical.setValue(vertical.getMaximum() - vertical.getVisibleAmount()));
+        await(() -> vertical.getValue() == vertical.getMaximum() - vertical.getVisibleAmount()
+                && pdfPageNumberShows(viewer, "2 / 2") && viewportShows(viewport, 0.5, Color.BLUE),
+                "reach the end of continuous PDF");
+
+        onEdt(() -> continuous.doClick(0));
+        await(() -> !continuous.isSelected() && pdfPageShows(reader, "2 / 2", Color.BLUE),
+                "return to single-page PDF at the scrolled position");
     }
 
     private static void verifyRestoredPdf(LibraryStorageService storage, String pdfId) throws Exception {
@@ -371,10 +432,27 @@ public final class DesktopSmoke {
         var viewer = find(reader, PdfViewer.class);
         if (viewer == null || !viewer.isShowing()) return false;
         var page = find(viewer, JLabel.class, "Страница PDF");
+        return page != null && pdfPageNumberShows(viewer, number) && iconShows(page, color);
+    }
+
+    private static boolean pdfPageNumberShows(PdfViewer viewer, String number) {
         var current = find(viewer, JTextField.class, "Номер страницы PDF");
         var total = find(viewer, JLabel.class, "Всего страниц PDF");
-        return page != null && current != null && total != null
-                && number.equals(current.getText().strip() + " " + total.getText()) && iconShows(page, color);
+        return current != null && total != null && number.equals(current.getText().strip() + " " + total.getText());
+    }
+
+    private static boolean viewportShows(JViewport viewport, double heightFraction, Color color) {
+        if (!viewport.isShowing() || viewport.getWidth() == 0 || viewport.getHeight() == 0) return false;
+        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        var graphics = pixel.createGraphics();
+        try {
+            graphics.setClip(0, 0, 1, 1);
+            graphics.translate(-viewport.getWidth() / 2, -(int) (viewport.getHeight() * heightFraction));
+            viewport.printAll(graphics);
+        } finally {
+            graphics.dispose();
+        }
+        return pixelShows(pixel, color);
     }
 
     private static void submitPdfPage(PdfViewer viewer, String page) {
@@ -402,6 +480,10 @@ public final class DesktopSmoke {
         } finally {
             graphics.dispose();
         }
+        return pixelShows(pixel, color);
+    }
+
+    private static boolean pixelShows(BufferedImage pixel, Color color) {
         var actual = new Color(pixel.getRGB(0, 0));
         return Math.abs(actual.getRed() - color.getRed()) < 12
                 && Math.abs(actual.getGreen() - color.getGreen()) < 12
