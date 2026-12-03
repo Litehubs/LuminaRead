@@ -37,9 +37,11 @@ final class LatestSwingRequest<T> {
         current.execute();
     }
 
-    void cancel() {
+    boolean cancel() {
         SwingWorker<T, Void> superseded = current;
         current = null;
-        if (superseded != null) superseded.cancel(true);
+        if (superseded == null) return false;
+        superseded.cancel(true);
+        return true;
     }
 }

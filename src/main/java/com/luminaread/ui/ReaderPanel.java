@@ -71,7 +71,7 @@ public class ReaderPanel extends JPanel {
     private final LibraryStorageService storageService;
     private final ITtsService ttsService;
     private final ReaderDictionaryLookup dictionaryLookup;
-    private final Runnable onBackToLibrary;
+    private final Runnable onBack;
     private final ConsumerThemeCallback onThemeChangedGlobal;
 
     public interface ConsumerThemeCallback {
@@ -125,6 +125,7 @@ public class ReaderPanel extends JPanel {
     private final JPanel readerPages = new JPanel(new CardLayout());
     private final List<JComponent> textControls = new java.util.ArrayList<>();
     private final JButton tocBtn;
+    private final JButton backBtn;
     private final JButton pdfModeBtn;
     private final JButton typographyBtn;
     private boolean pdfView;
@@ -157,20 +158,20 @@ public class ReaderPanel extends JPanel {
     public ReaderPanel(LibraryStorageService storageService,
                        TtsService ttsService,
                        DictionaryService dictionaryService,
-                       Runnable onBackToLibrary,
+                       Runnable onBack,
                        ConsumerThemeCallback onThemeChangedGlobal) {
-        this(storageService, (ITtsService) ttsService, (IDictionaryService) dictionaryService, onBackToLibrary, onThemeChangedGlobal);
+        this(storageService, (ITtsService) ttsService, (IDictionaryService) dictionaryService, onBack, onThemeChangedGlobal);
     }
 
     public ReaderPanel(LibraryStorageService storageService,
                        ITtsService ttsService,
                        IDictionaryService dictionaryService,
-                       Runnable onBackToLibrary,
+                       Runnable onBack,
                        ConsumerThemeCallback onThemeChangedGlobal) {
         this.storageService = storageService;
         this.ttsService = ttsService;
         this.dictionaryLookup = new ReaderDictionaryLookup(dictionaryService);
-        this.onBackToLibrary = onBackToLibrary;
+        this.onBack = onBack;
         this.onThemeChangedGlobal = onThemeChangedGlobal;
         this.bookLoader = new ReaderBookLoader(storageService::loadBookContent);
         this.fileRecovery = new BookFileRecovery(storageService);
@@ -182,11 +183,8 @@ public class ReaderPanel extends JPanel {
         primaryBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 6));
         secondaryBar = new JPanel(new WrapLayout(FlowLayout.LEFT, 10, 4));
 
-        JButton backBtn = ModernUiFactory.createFlatButton("< Полка", currentTheme);
-        backBtn.addActionListener(e -> {
-            stopActiveFeatures();
-            this.onBackToLibrary.run();
-        });
+        backBtn = ModernUiFactory.createFlatButton("< Полка", currentTheme);
+        backBtn.addActionListener(e -> this.onBack.run());
 
         tocBtn = ModernUiFactory.createFlatButton("Оглавление", currentTheme);
         tocBtn.addActionListener(e -> {
@@ -518,7 +516,7 @@ public class ReaderPanel extends JPanel {
         am.put("nextPage", new AbstractAction() {
             @Override
             public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (!searchBar.hasFieldFocus()) navigateForward();
+                if (!typingInField()) navigateForward();
             }
         });
 
@@ -527,7 +525,7 @@ public class ReaderPanel extends JPanel {
         am.put("prevPage", new AbstractAction() {
             @Override
             public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (!searchBar.hasFieldFocus()) navigateBackward();
+                if (!typingInField()) navigateBackward();
             }
         });
 
@@ -572,6 +570,15 @@ public class ReaderPanel extends JPanel {
         openBook(book, null);
     }
 
+    void setBackLabel(String destination) {
+        backBtn.setText("< " + destination);
+        backBtn.getAccessibleContext().setAccessibleName("Назад: " + destination);
+    }
+
+    private static boolean typingInField() {
+        return java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() instanceof JTextField;
+    }
+
     void openBook(Book book, ReadingPosition requestedPosition) {
         if (book == null || disposed) return;
         stopActiveFeatures();
@@ -596,9 +603,7 @@ public class ReaderPanel extends JPanel {
             currentContent = content;
             storageService.markOpened(book);
             for (Chapter chapter : currentContent.getChapters()) tocListModel.addElement(chapter);
-            ReadingPosition position = requestedPosition != null ? requestedPosition
-                    : new ReadingPosition(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(), book.getScrollOffset(),
-                            book.getTextOffset(), null);
+            ReadingPosition position = requestedPosition != null ? requestedPosition : savedTextPosition(book);
             boolean hasPages = content.getPdfPageCount() > 0;
             if (hasPages && (position.pdfPage() >= 0 || !content.hasPdfText()
                     || requestedPosition == null && book.isPdfPageView())) {
@@ -661,19 +666,32 @@ public class ReaderPanel extends JPanel {
         if (currentContent == null || currentContent.getPdfPageCount() == 0 || !currentContent.hasPdfText()) return;
         if (!pdfView) {
             stopActiveFeatures();
-            openPdfPage(currentContent.getPdfTextPage(currentChapterIndex));
+            int previousPage = currentBook.getPdfPage();
+            int page = previousPage >= 0 && currentContent.getPdfTextChapter(previousPage) == currentChapterIndex
+                    ? previousPage : currentContent.getPdfTextPage(currentChapterIndex);
+            openPdfPage(page);
             return;
         }
         int chapter = currentContent.getPdfTextChapter(currentBook.getPdfPage());
+        ReadingPosition position = chapter >= 0 && chapter != currentBook.getCurrentChapterIndex()
+                ? new ReadingPosition(chapter, 0, 0) : savedTextPosition(currentBook);
         setPdfView(false);
         currentBook.setPdfPageView(false);
-        if (chapter >= 0 && chapter != currentBook.getCurrentChapterIndex()) {
-            goToChapterAndPage(chapter, 0);
-        } else {
-            goToPosition(new ReadingPosition(currentBook.getCurrentChapterIndex(), currentBook.getCurrentPageInChapter(),
-                    currentBook.getScrollOffset(), currentBook.getTextOffset(), null), null);
+        anchors = null;
+        legacyBookmark = null;
+        goToPosition(position, null);
+        if (chapterLayout.mode() == ReaderSettings.ReadingMode.SCROLL && pendingScrollOffset != null) {
+            // The scroll range is unknown until layout, but the mode and destination are known.
+            currentBook.setCurrentChapterIndex(currentChapterIndex);
+            currentBook.setCurrentPageInChapter(currentPageIndex);
+            storageService.saveProgress(currentBook);
         }
         focusText();
+    }
+
+    private static ReadingPosition savedTextPosition(Book book) {
+        return new ReadingPosition(book.getCurrentChapterIndex(), book.getCurrentPageInChapter(),
+                book.getScrollOffset(), book.getTextOffset(), null);
     }
 
     private void selectPdfPage(int page) {

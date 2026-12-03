@@ -39,12 +39,9 @@ final class RanobeChapterList {
 
     boolean isAscending() { return ascending; }
     List<RanobeChapter> visible() { return visible; }
-    int lastReadIndex(String progress) {
-        if (progress != null && !progress.isEmpty()) {
-            for (int i = 0; i < visible.size(); i++) {
-                if (progress.equals("Гл. " + visible.get(i).number)) return i;
-            }
-        }
-        return 0;
+    int savedChapterIndex(ChapterProgress progress) {
+        if (progress == null) return -1;
+        RanobeChapter chapter = progress.find(visible, entry -> entry.id, entry -> entry.number);
+        return chapter == null ? -1 : visible.indexOf(chapter);
     }
 }

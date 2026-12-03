@@ -187,7 +187,7 @@ public final class DesktopSmoke {
             verifyBackupDialog(windows[0], storage, archive);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
-            verifyTextPdf(windows[0], profile);
+            verifyTextPdf(windows[0], storage, profile);
             String pdfId = verifyPdfViewer(windows[0], storage, profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
@@ -207,7 +207,7 @@ public final class DesktopSmoke {
         }
     }
 
-    private static void verifyTextPdf(MainWindow window, Path profile) throws Exception {
+    private static void verifyTextPdf(MainWindow window, LibraryStorageService storage, Path profile) throws Exception {
         Path pdf = profile.resolve("Selectable text.pdf");
         String marker = "Selectable PDF text";
         try (var document = new PDDocument()) {
@@ -220,16 +220,36 @@ public final class DesktopSmoke {
                 stream.showText(marker);
                 stream.endText();
             }
+            document.addPage(new PDPage(new PDRectangle(360, 540)));
             document.save(pdf.toFile());
         }
         var reader = find(window, ReaderPanel.class);
         var editor = find(reader, JEditorPane.class);
-        onEdt(() -> window.importBookFromSystem(pdf.toFile()));
+        onEdt(() -> {
+            window.switchView("LIBRARY");
+            window.importBookFromSystem(pdf.toFile());
+        });
         await(() -> editor.isShowing() && editor.getText().contains(marker), "open a selectable PDF as text");
         onEdt(() -> button(reader, "Страницы PDF").doClick());
-        await(() -> pdfPageShows(reader, "1 / 1", Color.WHITE), "show original PDF layout");
+        await(() -> pdfPageShows(reader, "1 / 2", Color.WHITE), "show original PDF layout");
+        onEdt(() -> pressReaderKey(reader, KeyEvent.VK_RIGHT));
+        await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "read the second physical PDF page");
         onEdt(() -> button(reader, "Текст PDF").doClick());
-        await(() -> editor.isShowing() && editor.getText().contains(marker), "return to PDF text");
+        await(editor::isShowing, "return to PDF text");
+        onEdt(() -> button(reader, "Страницы PDF").doClick());
+        await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "keep the physical page after switching modes");
+
+        Book book = storage.getAllBooks().stream().filter(entry -> entry.getTitle().equals("Selectable text"))
+                .findFirst().orElseThrow();
+        onEdt(() -> {
+            storage.getSettings().setReadingMode(ReaderSettings.ReadingMode.SCROLL);
+            button(reader, "Текст PDF").doClick(0);
+            button(reader, "< Полка").doClick(0);
+            storage.getSettings().setReadingMode(ReaderSettings.ReadingMode.PAGED);
+        });
+        storage.flushProgress();
+        require(!new LibraryStorageService().findBook(book.getId()).isPdfPageView(),
+                "Leaving the reader before the text viewport was ready lost the selected PDF mode");
     }
 
     private static String verifyPdfViewer(MainWindow window, LibraryStorageService storage, Path profile)
@@ -268,17 +288,19 @@ public final class DesktopSmoke {
                 "zoom the PDF page");
         onEdt(() -> {
             window.applyGlobalTheme(ThemePalette.byId("AMOLED_DARK"));
-            pressReaderKey(reader, KeyEvent.VK_RIGHT);
+            pressFocusedKey(page, KeyEvent.VK_RIGHT);
         });
         await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE)
                         && page.getIcon().getIconWidth() > page.getIcon().getIconHeight(),
                 "keyboard turn to a rotated page");
         onEdt(() -> {
             window.applyGlobalTheme(ThemePalette.byId("DAY_PAPER"));
-            pressReaderKey(reader, KeyEvent.VK_LEFT);
+            submitPdfPage(viewer, "3");
+            require(iconShows(page, Color.BLUE), "An invalid page number replaced the current PDF page");
+            submitPdfPage(viewer, "1");
             button(reader, "Миниатюры").doClick();
         });
-        await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "keyboard turn back to page one");
+        await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "jump to the typed PDF page");
         JList<?> thumbnails = find(viewer, JList.class, "Миниатюры PDF");
         await(() -> thumbnails.isShowing() && thumbnailShows(thumbnails, 1, Color.BLUE),
                 "render the second page thumbnail");
@@ -311,20 +333,31 @@ public final class DesktopSmoke {
                 windows[0] = new MainWindow(storage, new OnlineCatalogService(), new TtsService(), text -> "");
                 windows[0].setSize(1040, 720);
                 windows[0].setVisible(true);
-                windows[0].openBookInReader(scan);
+                button(find(windows[0], SidebarPanel.class), "Продолжить чтение").doClick(0);
             });
+            var recent = find(windows[0], ContinueReadingPanel.class);
+            String resume = "Продолжить чтение: " + scan.getTitle();
+            onEdt(() -> find(recent, JButton.class, resume).doClick(0));
             var reader = find(windows[0], ReaderPanel.class);
-            await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "resume the saved PDF page");
+            await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "resume the saved PDF page from Continue Reading");
             onEdt(() -> pressReaderKey(reader, KeyEvent.VK_LEFT));
             await(() -> pdfPageShows(reader, "1 / 2", Color.RED), "leave the saved PDF page");
+            onEdt(() -> button(reader, "< Продолжить чтение").doClick(0));
+            await(recent::isShowing, "return to Continue Reading from the PDF");
+            boolean[] focused = new boolean[1];
+            onEdt(() -> focused[0] = windows[0].isFocused());
+            if (focused[0]) {
+                await(() -> find(recent, JButton.class, resume).isFocusOwner(), "restore focus to the PDF card");
+            }
             onEdt(() -> {
-                button(reader, "< Полка").doClick();
                 button(windows[0], "Цитаты и статистика").doClick();
             });
             var notes = find(windows[0], StatsAndNotesPanel.class);
             await(() -> notes.isShowing() && button(notes, "Перейти") != null, "show the saved bookmark");
             onEdt(() -> button(notes, "Перейти").doClick());
             await(() -> pdfPageShows(reader, "2 / 2", Color.BLUE), "reopen the page from its bookmark");
+            onEdt(() -> button(reader, "< Цитаты и статистика").doClick(0));
+            await(notes::isShowing, "return to the PDF bookmark list");
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "close the reopened window");
         } finally {
@@ -338,8 +371,17 @@ public final class DesktopSmoke {
         var viewer = find(reader, PdfViewer.class);
         if (viewer == null || !viewer.isShowing()) return false;
         var page = find(viewer, JLabel.class, "Страница PDF");
-        var counter = find(viewer, JLabel.class, "Номер страницы PDF");
-        return page != null && counter != null && number.equals(counter.getText()) && iconShows(page, color);
+        var current = find(viewer, JTextField.class, "Номер страницы PDF");
+        var total = find(viewer, JLabel.class, "Всего страниц PDF");
+        return page != null && current != null && total != null
+                && number.equals(current.getText().strip() + " " + total.getText()) && iconShows(page, color);
+    }
+
+    private static void submitPdfPage(PdfViewer viewer, String page) {
+        var field = find(viewer, JTextField.class, "Номер страницы PDF");
+        require(field != null, "Missing PDF page input");
+        field.setText(page);
+        field.postActionEvent();
     }
 
     private static <T> boolean thumbnailShows(JList<T> list, int index, Color color) {
@@ -370,6 +412,12 @@ public final class DesktopSmoke {
         Object key = reader.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(KeyStroke.getKeyStroke(keyCode, 0));
         require(key != null && reader.getActionMap().get(key) != null, "Missing keyboard navigation");
         reader.getActionMap().get(key).actionPerformed(new ActionEvent(reader, 0, "desktop smoke"));
+    }
+
+    private static void pressFocusedKey(JComponent component, int keyCode) {
+        Object key = component.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(keyCode, 0));
+        require(key != null && component.getActionMap().get(key) != null, "Missing focused keyboard navigation");
+        component.getActionMap().get(key).actionPerformed(new ActionEvent(component, 0, "desktop smoke"));
     }
 
     private static void verifyShelfThemes(MainWindow window) {
@@ -622,7 +670,8 @@ public final class DesktopSmoke {
 
     private static void verifyBackupDialog(MainWindow window, LibraryStorageService storage, Path archive) throws Exception {
         onEdt(() -> {
-            button(find(window, ReaderPanel.class), "< Полка").doClick();
+            button(find(window, ReaderPanel.class), "< Продолжить чтение").doClick();
+            require(find(window, ContinueReadingPanel.class).isShowing(), "The reader did not return to Continue Reading");
             button(window, "Настройки и загрузки").doClick();
         });
         var section = find(window, BackupSection.class);

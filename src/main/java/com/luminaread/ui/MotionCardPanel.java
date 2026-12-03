@@ -47,8 +47,13 @@ final class MotionCardPanel extends MotionSurface {
         int direction = Integer.compare(target, cardOrder.get(currentCard));
         transitionSurface.change(effect, direction, () -> {
             updateLayout.run();
-            cards.show(this, key);
-            currentCard = key;
+            showCardImmediately(key);
         });
+    }
+
+    void showCardImmediately(String key) {
+        if (!cardOrder.containsKey(key)) return;
+        cards.show(this, key);
+        currentCard = key;
     }
 }

@@ -47,6 +47,7 @@ public class MangaPanel extends JPanel {
     private final LatestSwingRequest<ImageIcon> detailCoverRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<List<MangaChapter>> detailChaptersRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<String> detailDescriptionRequest = new LatestSwingRequest<>();
+    private final LatestSwingRequest<List<String>> pageUrlsRequest = new LatestSwingRequest<>();
     private final Consumer<Boolean> onToggleSidebar;
 
     private final MotionCardPanel mainContainer = new MotionCardPanel("READER");
@@ -176,6 +177,11 @@ public class MangaPanel extends JPanel {
     void cancelViewTransition() {
         updates.cancel();
         resumeVersion++;
+        if (pageUrlsRequest.cancel()) {
+            currentLoadToken.incrementAndGet();
+            chapterLoading = false;
+            mainContainer.showCardImmediately("DETAILS");
+        }
         mainContainer.cancelTransition();
     }
 
@@ -384,6 +390,7 @@ public class MangaPanel extends JPanel {
         backBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         backBtn.addActionListener(e -> {
             stopAutoScroll();
+            pageUrlsRequest.cancel();
             currentLoadToken.incrementAndGet();
             chapterLoading = false;
             mainContainer.showCard("DETAILS", this::showSidebar);
@@ -657,9 +664,7 @@ public class MangaPanel extends JPanel {
                 return;
             }
             if (dir < 0 && nextP < 0) {
-
-                currentPageIndex = -1;
-                goChapter(-1);
+                openChapterAtIndex(currentChapterIndex - 1, true);
                 return;
             }
         }
@@ -725,16 +730,17 @@ public class MangaPanel extends JPanel {
         var recent = new ArrayList<>(historyManga.values());
         Collections.reverse(recent);
         return recent.stream().filter(item -> !lastReadChapterMap.getOrDefault(item.id, "").isBlank())
-                .limit(ContinueReadingPanel.LIMIT)
                 .map(item -> new ContinueReadingPanel.Entry(item.id, item.rusTitle.isBlank() ? item.title : item.rusTitle,
                         lastReadChapterMap.get(item.id) + " · " + item.source))
                 .toList();
     }
 
-    void resumeReading(String id) {
+    boolean resumeReading(String id) {
         MangaItem item = historyManga.get(id);
         ChapterProgress progress = ChapterProgress.read(id, lastReadChapterMap, readerPrefs);
-        if (item != null && progress != null) showMangaDetails(item, progress);
+        if (disposed || item == null || progress == null) return false;
+        showMangaDetails(item, progress);
+        return true;
     }
 
     private void showMangaDetails(MangaItem item) {
@@ -746,12 +752,15 @@ public class MangaPanel extends JPanel {
         updates.cancel();
         long version = resumeVersion;
         cancelDetailRequests();
+        pageUrlsRequest.cancel();
         currentLoadToken.incrementAndGet();
         chapterLoading = false;
         currentPages = Collections.emptyList();
         this.currentManga = item;
-        historyManga.put(item.id, item);
-        saveListState();
+        if (resume == null && (historyManga.containsKey(item.id) || lastReadChapterMap.getOrDefault(item.id, "").isBlank())) {
+            historyManga.put(item.id, item);
+            saveListState();
+        }
 
         detailTitle.setText((item.rusTitle != null && !item.rusTitle.isEmpty()) ? item.rusTitle : item.title);
         detailBadges.setText("Источник: " + item.source + "   |   Рейтинг: " + item.rating + "   |   Статус: " + item.status);
@@ -788,11 +797,7 @@ public class MangaPanel extends JPanel {
             chapterStatus.setText(loaded.isEmpty() ? "Главы не найдены" : " ");
             if (resumeActive) {
                 if (target < 0) chapterStatus.setText("Сохранённую главу не удалось определить. Выберите главу из списка.");
-                else {
-                    chapterJList.setSelectedIndex(target);
-                    chapterJList.ensureIndexIsVisible(target);
-                    openChapterAtIndex(target);
-                }
+                else openChapterAtIndex(target);
             }
         }, error -> showChapterListError("мангу", error));
 
@@ -823,17 +828,23 @@ public class MangaPanel extends JPanel {
     }
 
     private void openChapterAtIndex(int idx) {
+        openChapterAtIndex(idx, false);
+    }
+
+    private void openChapterAtIndex(int idx, boolean startAtLastPage) {
         if (idx < 0 || idx >= chapters.visible().size()) return;
         currentChapterIndex = idx;
-        final int targetInitialPage = currentPageIndex == -1 ? -1 : 0;
         currentPageIndex = 0;
-        final int token = currentLoadToken.incrementAndGet();
+        currentLoadToken.incrementAndGet();
         chapterLoading = true;
         currentPages = Collections.emptyList();
         pageCounterLabel.setText("");
+        chapterJList.setSelectedIndex(idx);
+        chapterJList.ensureIndexIsVisible(idx);
 
         MangaChapter ch = chapters.visible().get(idx);
         stopAutoScroll();
+        SmoothScrollUtil.resetScroll(readerScrollPane, 0);
         readerTitleLabel.setText(ch.toString() + " — загрузка страниц...");
         readerCanvasPanel.removeAll();
 
@@ -854,8 +865,9 @@ public class MangaPanel extends JPanel {
             }
         });
 
-        workers.submit(() -> token == currentLoadToken.get(), () -> mangaService.fetchPageUrls(ch), loaded -> {
+        pageUrlsRequest.start(() -> mangaService.fetchPageUrls(ch), loaded -> {
             chapterLoading = false;
+            readerTitleLabel.setText(ch.toString());
             currentPages = loaded == null ? Collections.emptyList() : loaded;
             if (currentManga != null && !currentPages.isEmpty()) {
                 historyManga.remove(currentManga.id);
@@ -863,11 +875,12 @@ public class MangaPanel extends JPanel {
                 ChapterProgress.remember(currentManga.id, ch.id, ch.volume, ch.number, lastReadChapterMap, readerPrefs);
                 saveListState();
             }
-            currentPageIndex = targetInitialPage == -1 ? Math.max(0, currentPages.size() - 1) : 0;
+            currentPageIndex = startAtLastPage ? Math.max(0, currentPages.size() - 1) : 0;
             renderReaderPages();
         }, error -> {
             LOG.log(java.util.logging.Level.WARNING, "Ошибка загрузки страниц главы", error);
             chapterLoading = false;
+            readerTitleLabel.setText(ch.toString());
             currentPages = Collections.emptyList();
             renderReaderPages();
         });
@@ -896,7 +909,12 @@ public class MangaPanel extends JPanel {
         try {
             languageCombo.removeAllItems();
             for (String language : chapters.languages()) {
-                languageCombo.addItem("ru".equals(language) ? "🇷🇺 Русский" : "🇬🇧 English");
+                languageCombo.addItem(switch (language) {
+                    case "ru" -> "🇷🇺 Русский";
+                    case "en" -> "🇬🇧 English";
+                    case "" -> "Язык не указан";
+                    default -> language;
+                });
             }
             if (languageCombo.getItemCount() > 0) {
                 languageCombo.setSelectedIndex(chapters.languages().indexOf(chapters.language()));
@@ -990,8 +1008,8 @@ public class MangaPanel extends JPanel {
         }
 
         SwingUtilities.invokeLater(() -> {
-            if (readerScrollPane != null) {
-                readerScrollPane.getVerticalScrollBar().setValue(0);
+            if (!disposed && token == currentLoadToken.get()) {
+                SmoothScrollUtil.resetScroll(readerScrollPane, 0);
                 updateScrollProgress();
             }
         });

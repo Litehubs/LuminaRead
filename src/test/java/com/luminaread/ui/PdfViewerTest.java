@@ -1,0 +1,198 @@
+package com.luminaread.ui;
+
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.JViewport;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import java.awt.Container;
+import java.awt.Point;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PdfViewerTest {
+    @Test
+    void pageTurnKeysWorkFromTheFocusedSheet() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var requests = new ArrayList<Integer>();
+            var viewer = new PdfViewer(requests::add);
+            viewer.open(Path.of("navigation-test.pdf"), 5, 2);
+            try {
+                var sheet = find(viewer, JLabel.class, "Страница PDF");
+                for (int key : new int[]{KeyEvent.VK_LEFT, KeyEvent.VK_PAGE_UP, KeyEvent.VK_RIGHT,
+                        KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_SPACE}) {
+                    var binding = sheet.getInputMap().get(KeyStroke.getKeyStroke(key, 0));
+                    var action = sheet.getActionMap().get(binding);
+                    assertNotNull(action, "No focused sheet binding for " + KeyEvent.getKeyText(key));
+                    action.actionPerformed(new ActionEvent(sheet, ActionEvent.ACTION_PERFORMED, ""));
+                }
+                assertEquals(List.of(1, 1, 3, 3, 3), requests);
+            } finally {
+                viewer.close();
+            }
+        });
+    }
+
+    @Test
+    void pageFieldValidatesAndFollowsNavigation() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var requests = new ArrayList<Integer>();
+            var viewer = new PdfViewer(requests::add);
+            viewer.open(Path.of("navigation-test.pdf"), 5000, 7);
+            try {
+                var field = find(viewer, JTextField.class, "Номер страницы PDF");
+                var total = find(viewer, JLabel.class, "Всего страниц PDF");
+                var go = find(viewer, JButton.class, "Перейти к странице PDF");
+                var thumbnails = find(viewer, JList.class, "Миниатюры PDF");
+                assertEquals("8", field.getText());
+                assertEquals("/ 5000", total.getText());
+                assertEquals(7, thumbnails.getSelectedIndex());
+
+                for (String invalid : List.of("", "0", "5001", "3,5", "99999999999")) {
+                    field.setText(invalid);
+                    field.postActionEvent();
+                    assertEquals("Введите номер страницы от 1 до 5000",
+                            field.getAccessibleContext().getAccessibleDescription());
+                    assertTrue(requests.isEmpty());
+                    assertEquals(7, thumbnails.getSelectedIndex());
+                }
+
+                var escape = field.getInputMap().get(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0));
+                field.getActionMap().get(escape).actionPerformed(new ActionEvent(field, 0, ""));
+                assertEquals("8", field.getText());
+                assertEquals(field.getToolTipText(), field.getAccessibleContext().getAccessibleDescription());
+
+                field.setText(" 5000 ");
+                field.postActionEvent();
+                viewer.showPage(requests.get(0));
+                assertEquals("5000", field.getText());
+                assertEquals(4999, thumbnails.getSelectedIndex());
+                field.postActionEvent();
+                assertEquals(List.of(4999), requests);
+
+                field.setText("1");
+                go.doClick(0);
+                viewer.showPage(requests.get(1));
+                assertEquals(List.of(4999, 0), requests);
+                assertEquals("1", field.getText());
+                assertEquals(0, thumbnails.getSelectedIndex());
+            } finally {
+                viewer.close();
+            }
+        });
+    }
+
+    @Test
+    void zoomKeepsTheVisiblePageCenterAndFitModesClearUnneededScrollbars(@TempDir Path temp) throws Exception {
+        Path file = temp.resolve("page.pdf");
+        try (var document = new PDDocument()) {
+            document.addPage(new PDPage(new PDRectangle(480, 720)));
+            document.save(file.toFile());
+        }
+
+        var rendered = new CountDownLatch(1);
+        PdfViewer[] viewer = new PdfViewer[1];
+        SwingUtilities.invokeAndWait(() -> {
+            viewer[0] = new PdfViewer(page -> {});
+            viewer[0].setSize(720, 520);
+            viewer[0].doLayout();
+            var sheet = find(viewer[0], JLabel.class, "Страница PDF");
+            sheet.addPropertyChangeListener("icon", event -> {
+                if (event.getNewValue() instanceof PdfPageIcon) rendered.countDown();
+            });
+            viewer[0].open(file, 1, 0);
+        });
+
+        try {
+            assertTrue(rendered.await(20, TimeUnit.SECONDS), "PDF page was not rendered");
+            SwingUtilities.invokeAndWait(() -> {
+                var sheet = find(viewer[0], JLabel.class, "Страница PDF");
+                var viewport = (JViewport) sheet.getParent().getParent();
+                var scroll = (JScrollPane) viewport.getParent();
+                JComboBox<?> zoom = find(viewer[0], JComboBox.class, "Масштаб PDF");
+                assertFalse(scroll.getHorizontalScrollBar().isVisible());
+                assertFalse(scroll.getVerticalScrollBar().isVisible());
+                assertEquals(0.5, centerX(sheet, viewport), 0.01);
+                assertEquals(0.5, centerY(sheet, viewport), 0.01);
+
+                selectZoom(zoom, "200%");
+                assertTrue(scroll.getHorizontalScrollBar().isVisible());
+                assertTrue(scroll.getVerticalScrollBar().isVisible());
+                assertEquals(0.5, centerX(sheet, viewport), 0.01);
+                assertEquals(0.5, centerY(sheet, viewport), 0.01);
+
+                viewport.setViewPosition(new Point(120, 420));
+                double x = centerX(sheet, viewport);
+                double y = centerY(sheet, viewport);
+                selectZoom(zoom, "150%");
+                assertEquals(x, centerX(sheet, viewport), 0.01);
+                assertEquals(y, centerY(sheet, viewport), 0.01);
+
+                selectZoom(zoom, "По ширине");
+                assertFalse(scroll.getHorizontalScrollBar().isVisible());
+                assertTrue(scroll.getVerticalScrollBar().isVisible());
+                int fittedWidth = sheet.getIcon().getIconWidth();
+                selectZoom(zoom, "По странице");
+                assertFalse(scroll.getHorizontalScrollBar().isVisible());
+                assertFalse(scroll.getVerticalScrollBar().isVisible());
+                selectZoom(zoom, "По ширине");
+                assertEquals(fittedWidth, sheet.getIcon().getIconWidth());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(viewer[0]::close);
+        }
+    }
+
+    private static double centerX(JLabel sheet, JViewport viewport) {
+        return (viewport.getViewRect().getCenterX() - sheet.getX()) / sheet.getWidth();
+    }
+
+    private static double centerY(JLabel sheet, JViewport viewport) {
+        return (viewport.getViewRect().getCenterY() - sheet.getY()) / sheet.getHeight();
+    }
+
+    private static void selectZoom(JComboBox<?> control, String label) {
+        for (int index = 0; index < control.getItemCount(); index++) {
+            if (label.equals(control.getItemAt(index).toString())) {
+                control.setSelectedIndex(index);
+                return;
+            }
+        }
+        throw new AssertionError("Missing zoom mode " + label);
+    }
+
+    private static <T extends JComponent> T find(Container parent, Class<T> type, String name) {
+        for (var child : parent.getComponents()) {
+            if (type.isInstance(child)) {
+                T control = type.cast(child);
+                if (name.equals(control.getAccessibleContext().getAccessibleName())) return control;
+            }
+            if (child instanceof Container group) {
+                T match = find(group, type, name);
+                if (match != null) return match;
+            }
+        }
+        return null;
+    }
+}

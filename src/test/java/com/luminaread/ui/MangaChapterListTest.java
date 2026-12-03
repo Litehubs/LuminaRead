@@ -25,11 +25,14 @@ class MangaChapterListTest {
         assertThrows(UnsupportedOperationException.class, () -> list.visible().clear());
     }
 
-    @Test void unknownLanguagesRemainVisibleWhenNoSupportedLanguageExists() {
+    @Test void exactSavedReleaseRemainsAvailableInAnotherLanguage() {
+        MangaChapter defaultChapter = new MangaChapter("ru-4", "4", "", "ru", "test");
         MangaChapter other = new MangaChapter("4", "4", "", "ja", "test");
         MangaChapterList list = new MangaChapterList();
-        list.setChapters(List.of(other));
-        assertTrue(list.languages().isEmpty());
+        list.setChapters(List.of(other, defaultChapter));
+        assertEquals(List.of("ru", "ja"), list.languages());
+        assertEquals(List.of(defaultChapter), list.visible());
+        assertEquals(0, list.selectSavedChapter(new ChapterProgress("Гл. 4", other.id)));
         assertEquals(List.of(other), list.visible());
     }
 }
