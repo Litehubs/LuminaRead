@@ -7,7 +7,9 @@ import com.luminaread.util.WrapLayout;
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
@@ -42,7 +44,7 @@ import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-/** Displays one PDF page and only requests thumbnails for the visible rows. Lives on the EDT. */
+/** Displays physical PDF pages and coordinates navigation across the two reading modes. */
 final class PdfViewer extends JPanel {
     private static final Logger LOG = Logger.getLogger(PdfViewer.class.getName());
     private static final int PAGE_EDGE = 2400;
@@ -60,7 +62,10 @@ final class PdfViewer extends JPanel {
     private final JLabel pageInputError = new JLabel();
     private final JLabel scaleLabel = new JLabel("Масштаб");
     private final JComboBox<Zoom> scale = new JComboBox<>(Zoom.values());
+    private final PdfZoomControls zoomControls = new PdfZoomControls(this::stepZoom);
+    private final JCheckBox continuous = new JCheckBox("Вертикальная прокрутка");
     private final JButton retry = new JButton("Повторить");
+    private final PdfPageStrip strip = new PdfPageStrip(this::pageScrolled, retry::setVisible);
     private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private final PdfThumbnails thumbnails;
     private final LatestSwingRequest<BufferedImage> pageRequest = new LatestSwingRequest<>();
@@ -85,12 +90,17 @@ final class PdfViewer extends JPanel {
         FocusCue.follow(sheet, pageScroll);
         pageScroll.getVerticalScrollBar().setUnitIncrement(36);
         pageScroll.getHorizontalScrollBar().setUnitIncrement(36);
-        bindPageTurn("previousPdfPage", -1, KeyEvent.VK_LEFT, KeyEvent.VK_PAGE_UP);
-        bindPageTurn("nextPdfPage", 1, KeyEvent.VK_RIGHT, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_SPACE);
-        bindScroll(KeyEvent.VK_UP, 0, pageScroll.getVerticalScrollBar(), -1);
-        bindScroll(KeyEvent.VK_DOWN, 0, pageScroll.getVerticalScrollBar(), 1);
-        bindScroll(KeyEvent.VK_LEFT, InputEvent.SHIFT_DOWN_MASK, pageScroll.getHorizontalScrollBar(), -1);
-        bindScroll(KeyEvent.VK_RIGHT, InputEvent.SHIFT_DOWN_MASK, pageScroll.getHorizontalScrollBar(), 1);
+        bindPageTurn(sheet, "previousPdfPage", -1, KeyEvent.VK_LEFT, KeyEvent.VK_PAGE_UP);
+        bindPageTurn(sheet, "nextPdfPage", 1, KeyEvent.VK_RIGHT, KeyEvent.VK_PAGE_DOWN, KeyEvent.VK_SPACE);
+        bindScrollKeys(sheet, pageScroll);
+        JComponent stripCanvas = strip.pageCanvas();
+        bindPageTurn(stripCanvas, "previousPdfPage", -1, KeyEvent.VK_LEFT);
+        bindPageTurn(stripCanvas, "nextPdfPage", 1, KeyEvent.VK_RIGHT);
+        bindScrollKeys(stripCanvas, strip);
+        bindScroll(stripCanvas, KeyEvent.VK_PAGE_UP, 0, strip.getVerticalScrollBar(), -1, true);
+        bindScroll(stripCanvas, KeyEvent.VK_PAGE_DOWN, 0, strip.getVerticalScrollBar(), 1, true);
+        bindScroll(stripCanvas, KeyEvent.VK_SPACE, 0, strip.getVerticalScrollBar(), 1, true);
+        bindScroll(stripCanvas, KeyEvent.VK_SPACE, InputEvent.SHIFT_DOWN_MASK, strip.getVerticalScrollBar(), -1, true);
         pageScroll.addComponentListener(new ComponentAdapter() {
             @Override public void componentResized(ComponentEvent event) {
                 sizePage(true);
@@ -135,15 +145,23 @@ final class PdfViewer extends JPanel {
         scale.getAccessibleContext().setAccessibleName("Масштаб PDF");
         scale.setToolTipText("Проценты относительно ширины области просмотра");
         scaleLabel.setLabelFor(scale);
-        scale.addActionListener(event -> sizePage(true));
+        scale.addActionListener(event -> updateZoom());
+        continuous.setToolTipText("Показывать страницы PDF одну за другой");
+        continuous.setEnabled(false);
+        continuous.addActionListener(event -> changeMode());
         retry.setVisible(false);
-        retry.addActionListener(event -> loadPage());
-        JPanel zoomControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
-        zoomControls.setOpaque(false);
-        zoomControls.add(scaleLabel);
-        zoomControls.add(scale);
+        retry.addActionListener(event -> {
+            if (isContinuous()) strip.retry();
+            else loadPage();
+        });
+        JPanel scaleControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 5, 0));
+        scaleControls.setOpaque(false);
+        scaleControls.add(scaleLabel);
+        scaleControls.add(scale);
+        scaleControls.add(zoomControls);
         toolbar.add(pageNavigation);
-        toolbar.add(zoomControls);
+        toolbar.add(scaleControls);
+        toolbar.add(continuous);
         toolbar.add(retry);
         toolbar.add(pageInputError);
 
@@ -162,23 +180,35 @@ final class PdfViewer extends JPanel {
         pageTotal.setText("/ " + pageCount);
         pageNumber.setEnabled(true);
         goToPage.setEnabled(true);
-        pageCache = new WeightedCache<>(2, 36L * 1024 * 1024);
+        continuous.setEnabled(true);
         thumbnails.open(path, pages);
         setThumbnailsVisible(thumbnailsVisible);
-        showPage(initialPage);
+        showActiveView();
+        if (isContinuous()) {
+            page = clampPage(initialPage);
+            updatePageControls();
+            strip.open(path, pages, page);
+        } else {
+            pageCache = new WeightedCache<>(2, 36L * 1024 * 1024);
+            showPage(initialPage);
+        }
+        updateZoom();
     }
 
     void showPage(int target) {
         if (source == null) return;
-        int next = Math.max(0, Math.min(pageCount - 1, target));
+        int next = clampPage(target);
         if (next == page) return;
         page = next;
+        updatePageControls();
+        if (isContinuous()) {
+            strip.showPage(page);
+            return;
+        }
         pageRequest.cancel();
         pageTimer.stop();
         retry.setVisible(false);
-        updatePageNumber();
         pageScroll.getViewport().setViewPosition(new Point());
-        thumbnails.select(page);
 
         BufferedImage cached = pageCache.get(page);
         if (cached != null) {
@@ -187,6 +217,81 @@ final class PdfViewer extends JPanel {
             showMessage("Загрузка страницы…");
             pageTimer.restart();
         }
+    }
+
+    private int clampPage(int target) {
+        return Math.max(0, Math.min(pageCount - 1, target));
+    }
+
+    private void updatePageControls() {
+        updatePageNumber();
+        thumbnails.select(page);
+    }
+
+    private void pageScrolled(int index) {
+        page = index;
+        updatePageControls();
+        onPageChanged.accept(index);
+    }
+
+    boolean isContinuous() {
+        return continuous.isSelected();
+    }
+
+    private void changeMode() {
+        if (source == null) return;
+        retry.setVisible(false);
+        showActiveView();
+        if (isContinuous()) {
+            pageTimer.stop();
+            pageRequest.cancel();
+            pageCache = null;
+            showMessage("");
+            strip.open(source, pageCount, page);
+        } else {
+            strip.close();
+            pageCache = new WeightedCache<>(2, 36L * 1024 * 1024);
+            int current = page;
+            page = -1;
+            showPage(current);
+        }
+        updateZoom();
+    }
+
+    private void showActiveView() {
+        JScrollPane active = isContinuous() ? strip : pageScroll;
+        if (active.getParent() == this) return;
+        remove(isContinuous() ? pageScroll : strip);
+        add(active, BorderLayout.CENTER);
+        revalidate();
+        repaint();
+    }
+
+    private void updateZoom() {
+        Zoom selected = (Zoom) scale.getSelectedItem();
+        zoomControls.setStepEnabled(source != null && selected.ordinal() > Zoom.SMALL.ordinal(),
+                source != null && selected != Zoom.DOUBLE);
+        if (isContinuous()) strip.setScale(selected == Zoom.PAGE, selected.factor);
+        else sizePage(true);
+    }
+
+    private void stepZoom(int step) {
+        Zoom current = (Zoom) scale.getSelectedItem();
+        if (current == Zoom.PAGE && step > 0) {
+            scale.setSelectedItem(firstLargerZoom());
+            return;
+        }
+        int target = current.ordinal() + step;
+        if (target >= Zoom.SMALL.ordinal() && target <= Zoom.DOUBLE.ordinal()) scale.setSelectedIndex(target);
+    }
+
+    private Zoom firstLargerZoom() {
+        for (Zoom candidate : new Zoom[]{Zoom.SMALL, Zoom.WIDTH}) {
+            boolean larger = isContinuous() ? strip.wouldMagnify(candidate.factor)
+                    : image != null && scaledPage(candidate).getIconWidth() > scaledPage(Zoom.PAGE).getIconWidth();
+            if (larger) return candidate;
+        }
+        return Zoom.LARGE;
     }
 
     void navigate(int step) {
@@ -213,6 +318,7 @@ final class PdfViewer extends JPanel {
             return;
         }
         if (number - 1 != page) onPageChanged.accept(number - 1);
+        else if (isContinuous()) strip.showPage(page);
         updatePageNumber();
         focusPage();
     }
@@ -242,31 +348,41 @@ final class PdfViewer extends JPanel {
     }
 
     void focusPage() {
-        sheet.requestFocusInWindow();
+        (isContinuous() ? strip.pageCanvas() : sheet).requestFocusInWindow();
     }
 
     Rectangle pageViewportBounds(Component ancestor) {
-        return SwingUtilities.convertRectangle(pageScroll, pageScroll.getViewport().getBounds(), ancestor);
+        JScrollPane viewport = isContinuous() ? strip : pageScroll;
+        return SwingUtilities.convertRectangle(viewport, viewport.getViewport().getBounds(), ancestor);
     }
 
-    private void bindPageTurn(String action, int step, int... keys) {
+    private void bindPageTurn(JComponent target, String action, int step, int... keys) {
         // The focused page takes precedence over JScrollPane's ancestor scrolling bindings.
         for (int key : keys) {
-            sheet.getInputMap().put(KeyStroke.getKeyStroke(key, 0), action);
+            target.getInputMap().put(KeyStroke.getKeyStroke(key, 0), action);
         }
-        sheet.getActionMap().put(action, new AbstractAction() {
+        target.getActionMap().put(action, new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) {
                 navigate(step);
             }
         });
     }
 
-    private void bindScroll(int key, int modifiers, JScrollBar bar, int direction) {
+    private static void bindScrollKeys(JComponent target, JScrollPane scroll) {
+        bindScroll(target, KeyEvent.VK_UP, 0, scroll.getVerticalScrollBar(), -1, false);
+        bindScroll(target, KeyEvent.VK_DOWN, 0, scroll.getVerticalScrollBar(), 1, false);
+        bindScroll(target, KeyEvent.VK_LEFT, InputEvent.SHIFT_DOWN_MASK, scroll.getHorizontalScrollBar(), -1, false);
+        bindScroll(target, KeyEvent.VK_RIGHT, InputEvent.SHIFT_DOWN_MASK, scroll.getHorizontalScrollBar(), 1, false);
+    }
+
+    private static void bindScroll(JComponent target, int key, int modifiers, JScrollBar bar, int direction,
+                                   boolean block) {
         KeyStroke stroke = KeyStroke.getKeyStroke(key, modifiers);
-        sheet.getInputMap().put(stroke, stroke);
-        sheet.getActionMap().put(stroke, new AbstractAction() {
+        target.getInputMap().put(stroke, stroke);
+        target.getActionMap().put(stroke, new AbstractAction() {
             @Override public void actionPerformed(ActionEvent event) {
-                bar.setValue(bar.getValue() + direction * bar.getUnitIncrement(direction));
+                int amount = block ? bar.getBlockIncrement(direction) : bar.getUnitIncrement(direction);
+                bar.setValue(bar.getValue() + direction * amount);
             }
         });
     }
@@ -285,8 +401,11 @@ final class PdfViewer extends JPanel {
         pageInputError.setForeground(theme.getTextPrimary());
         scaleLabel.setForeground(theme.getTextPrimary());
         thumbnails.applyTheme(theme);
+        strip.applyTheme(theme);
+        zoomControls.applyTheme(theme);
         ModernUiFactory.styleTextField(pageNumber, theme);
         ModernUiFactory.styleComboBox(scale, theme);
+        ModernUiFactory.styleCheckBox(continuous, theme);
         ModernUiFactory.styleFlatButton(goToPage, theme);
         ModernUiFactory.styleFlatButton(retry, theme);
     }
@@ -298,10 +417,13 @@ final class PdfViewer extends JPanel {
         pageTimer.stop();
         pageRequest.cancel();
         thumbnails.close();
+        strip.close();
         pageCache = null;
         pageTotal.setText("");
         pageNumber.setEnabled(false);
         goToPage.setEnabled(false);
+        continuous.setEnabled(false);
+        zoomControls.setStepEnabled(false, false);
         updatePageNumber();
         retry.setVisible(false);
         showMessage("");
@@ -337,7 +459,7 @@ final class PdfViewer extends JPanel {
 
     private void sizePage(boolean preserveAnchor) {
         if (image == null) return;
-        PdfPageIcon icon = scaledPage();
+        PdfPageIcon icon = scaledPage((Zoom) scale.getSelectedItem());
         if (icon.equals(sheet.getIcon())) return;
 
         var viewport = pageScroll.getViewport();
@@ -360,19 +482,18 @@ final class PdfViewer extends JPanel {
                         newSheet.y, newSheet.height, extent.height, content.height)));
     }
 
-    private PdfPageIcon scaledPage() {
+    private PdfPageIcon scaledPage(Zoom zoom) {
         Insets insets = pageScroll.getInsets();
         int width = Math.max(1, pageScroll.getWidth() - insets.left - insets.right - 2 * PAGE_PADDING);
         int height = Math.max(1, pageScroll.getHeight() - insets.top - insets.bottom - 2 * PAGE_PADDING);
         double widthFactor = (double) width / image.getWidth();
         double limit = (double) MAX_DISPLAY_EDGE / Math.max(image.getWidth(), image.getHeight());
-        Zoom zoom = (Zoom) scale.getSelectedItem();
         if (zoom == Zoom.PAGE) {
             double fit = Math.min(widthFactor, (double) height / image.getHeight());
             return PdfPageIcon.scaled(image, Math.min(fit, limit));
         }
 
-        double multiplier = zoom == null ? 1 : zoom.factor;
+        double multiplier = zoom.factor;
         PdfPageIcon icon = PdfPageIcon.scaled(image, Math.min(widthFactor * multiplier, limit));
         // Base the scale on the available area while allowing for a vertical scrollbar.
         // Starting from the current extent would make the scale depend on the previous zoom.
@@ -393,8 +514,8 @@ final class PdfViewer extends JPanel {
     }
 
     private enum Zoom {
-        PAGE("По странице", 1), WIDTH("По ширине", 1),
-        SMALL("75%", 0.75), LARGE("125%", 1.25), LARGER("150%", 1.5), DOUBLE("200%", 2);
+        PAGE("По странице", 1), SMALL("75%", 0.75), WIDTH("По ширине", 1),
+        LARGE("125%", 1.25), LARGER("150%", 1.5), DOUBLE("200%", 2);
 
         private final String label;
         private final double factor;

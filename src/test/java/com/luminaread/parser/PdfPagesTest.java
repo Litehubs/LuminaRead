@@ -14,6 +14,7 @@ import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -43,6 +44,27 @@ class PdfPagesTest {
         assertThrows(IOException.class, () -> PdfPages.render(source, 2, 180));
     }
 
+    @Test void readsMixedPageSizesWithoutRenderingInPhysicalPageOrder() throws Exception {
+        Path source = directory.resolve("Размеры страниц.pdf");
+        try (var document = new PDDocument()) {
+            var rotated = new PDPage(new PDRectangle(200, 320));
+            rotated.setCropBox(new PDRectangle(30, 40, 120, 240));
+            rotated.setRotation(270);
+            document.addPage(rotated);
+
+            var emptyCrop = new PDPage(new PDRectangle(300, 150));
+            emptyCrop.setCropBox(new PDRectangle(20, 20, 0, 100));
+            document.addPage(emptyCrop);
+            document.addPage(new PDPage(new PDRectangle(440, 300)));
+            document.save(source.toFile());
+        }
+
+        assertEquals(List.of(new PdfPages.PageSize(240, 120), new PdfPages.PageSize(612, 792),
+                new PdfPages.PageSize(440, 300)), PdfPages.sizes(source, 3));
+        assertThrows(IOException.class, () -> PdfPages.sizes(source, 2));
+        assertThrows(IOException.class, () -> PdfPages.render(source, 1, 180));
+    }
+
     @Test void textRetainsItsPhysicalNumberAfterBlankPages() throws Exception {
         Path source = directory.resolve("numbered.pdf");
         try (var document = new PDDocument()) {
@@ -69,9 +91,13 @@ class PdfPagesTest {
         Path missing = directory.resolve("missing.pdf");
         assertThrows(IllegalArgumentException.class, () -> PdfPages.render(missing, -1, 180));
         assertThrows(IllegalArgumentException.class, () -> PdfPages.render(missing, 0, PdfPages.MAX_EDGE + 1));
+        assertThrows(IllegalArgumentException.class, () -> PdfPages.sizes(missing, 0));
+        assertThrows(IllegalArgumentException.class, () -> PdfPages.sizes(missing, PdfParser.MAX_PAGES + 1));
         try {
             Thread.currentThread().interrupt();
             assertThrows(InterruptedException.class, () -> PdfPages.render(missing, 0, 180));
+            Thread.currentThread().interrupt();
+            assertThrows(InterruptedException.class, () -> PdfPages.sizes(missing, 1));
         } finally {
             Thread.interrupted();
         }
