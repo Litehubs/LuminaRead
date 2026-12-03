@@ -55,8 +55,6 @@ final class ReaderSearchBar extends JPanel {
     }
 
     String query() { return field.getText(); }
-    boolean hasFieldFocus() { return field.hasFocus(); }
-
     void focusField() {
         field.requestFocusInWindow();
         field.selectAll();

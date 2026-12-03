@@ -7,6 +7,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JRootPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.border.LineBorder;
 import java.awt.Color;
@@ -29,15 +30,18 @@ class ReaderThemeTest {
             viewer.open(Path.of("theme-test.pdf"), 1, 0);
             viewer.setThumbnailsVisible(true);
             try {
-                var counter = find(viewer, JLabel.class, "Номер страницы PDF");
+                var pageNumber = find(viewer, JTextField.class, "Номер страницы PDF");
+                var pageTotal = find(viewer, JLabel.class, "Всего страниц PDF");
                 JComboBox<?> zoom = find(viewer, JComboBox.class, "Масштаб PDF");
                 JList<?> thumbnails = find(viewer, JList.class, "Миниатюры PDF");
-                assertNotNull(counter);
+                assertNotNull(pageNumber);
+                assertNotNull(pageTotal);
                 assertNotNull(zoom);
                 assertNotNull(thumbnails);
                 for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                     viewer.applyTheme(theme);
-                    assertReadable(theme, counter.getForeground(), counter.getParent().getBackground());
+                    assertReadable(theme, pageNumber.getForeground(), pageNumber.getBackground());
+                    assertReadable(theme, pageTotal.getForeground(), pageTotal.getParent().getParent().getBackground());
                     assertZoomContrast(zoom, theme);
                     assertThumbnailFocus(root, thumbnails, theme);
                 }

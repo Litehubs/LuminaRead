@@ -146,12 +146,15 @@ class LibraryAuditTest {
     @Test void continuationCardsUseTheCurrentThemeAndKeepTheReadingAction() throws Exception {
         var opened = new AtomicReference<String>();
         SwingUtilities.invokeAndWait(() -> {
-            var panel = new ContinueReadingPanel(opened::set, opened::set, opened::set);
+            var panel = new ContinueReadingPanel(opened::set, opened::set, opened::set,
+                    () -> opened.set("library"));
             var entry = new ContinueReadingPanel.Entry("manga", "Манга", "Гл. 2");
             for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                 panel.applyTheme(theme);
                 panel.refresh(List.of(), List.of(), List.of());
                 assertLabelContrast(panel, theme);
+                click(panel, "Открыть библиотеку");
+                assertEquals("library", opened.getAndSet(null));
                 panel.refresh(List.of(), List.of(entry), List.of());
                 assertLabelContrast(panel, theme);
                 var button = children(panel).filter(JButton.class::isInstance).map(JButton.class::cast)
@@ -163,6 +166,56 @@ class LibraryAuditTest {
                 assertEquals(entry.id(), opened.getAndSet(null));
             }
         });
+    }
+
+    @Test void continuationPagesOlderBooksAndKeepsTheSavedPdfLocation() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var opened = new AtomicReference<String>();
+            var panel = new ContinueReadingPanel(opened::set, opened::set, opened::set, () -> {});
+            var books = IntStream.rangeClosed(0, 8).mapToObj(index -> {
+                var book = new Book("Книга " + index, "Автор", "sample.pdf", "PDF");
+                book.setLastOpenedTimestamp(index);
+                return book;
+            }).toList();
+            Book oldest = books.get(1);
+            oldest.setPdfPageView(true);
+            oldest.setPdfPage(12);
+            oldest.setProgressPercent(25);
+
+            panel.refresh(books, List.of(), List.of());
+            assertEquals(List.of("Книга 8", "Книга 7", "Книга 6", "Книга 5", "Книга 4", "Книга 3"),
+                    continuationTitles(panel));
+
+            click(panel, "Далее");
+            assertEquals(List.of("Книга 2", "Книга 1"), continuationTitles(panel));
+            assertTrue(children(panel).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                    .anyMatch(label -> "Страница PDF 13 · Прочитано 25%".equals(label.getText())));
+            JButton pdfAction = continuationAction(panel, "Книга 1");
+            ThemePalette dark = ThemePalette.byId("AMOLED_DARK");
+            panel.applyTheme(dark);
+            assertSame(pdfAction, continuationAction(panel, "Книга 1"));
+            assertEquals(dark.getTextPrimary(), pdfAction.getForeground());
+            assertLabelContrast(panel, dark);
+            click(panel, "Назад");
+            assertEquals("Книга 8", continuationTitles(panel).get(0));
+
+            panel.focusBook(oldest.getId());
+            assertEquals(List.of("Книга 2", "Книга 1"), continuationTitles(panel));
+            continuationAction(panel, "Книга 1").doClick(0);
+            assertEquals(oldest.getId(), opened.get());
+        });
+    }
+
+    private static JButton continuationAction(ContinueReadingPanel panel, String title) {
+        String accessibleName = "Продолжить чтение: " + title;
+        return children(panel).filter(JButton.class::isInstance).map(JButton.class::cast)
+                .filter(button -> accessibleName.equals(button.getAccessibleContext().getAccessibleName()))
+                .findFirst().orElseThrow();
+    }
+
+    private static List<String> continuationTitles(ContinueReadingPanel panel) {
+        return children(panel).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                .map(JLabel::getText).filter(title -> title.startsWith("Книга ")).toList();
     }
 
     private static void assertLabelContrast(Component root, ThemePalette theme) {

@@ -68,6 +68,7 @@ public class MainWindow extends JFrame {
     private final SettingsPanel settingsPanel;
 
     private String currentView = VIEW_LIBRARY;
+    private String readerReturnView = VIEW_LIBRARY;
     private ThemePalette currentTheme;
     private String lastOpenedBook;
     private String pendingFocusView;
@@ -114,7 +115,7 @@ public class MainWindow extends JFrame {
                 storageService,
                 ttsService,
                 dictionaryService,
-                () -> switchView(VIEW_LIBRARY),
+                () -> switchView(readerReturnView),
                 this::applyGlobalTheme
         );
 
@@ -153,13 +154,10 @@ public class MainWindow extends JFrame {
             sidebarPanel.repaint();
         }, new RanobeService(), false);
 
-        continuePanel = new ContinueReadingPanel(id -> openSavedPosition(id, null), id -> {
-            switchView(VIEW_MANGA, false);
-            mangaPanel.resumeReading(id);
-        }, id -> {
-            switchView(VIEW_RANOBE, false);
-            ranobePanel.resumeReading(id);
-        });
+        continuePanel = new ContinueReadingPanel(id -> openSavedPosition(id, null),
+                id -> resumeChapter(VIEW_MANGA, mangaPanel.resumeReading(id)),
+                id -> resumeChapter(VIEW_RANOBE, ranobePanel.resumeReading(id)),
+                () -> switchView(VIEW_LIBRARY));
 
         contentCardsPanel.add(libraryPanel, VIEW_LIBRARY);
         contentCardsPanel.add(continuePanel, VIEW_CONTINUE);
@@ -309,10 +307,10 @@ public class MainWindow extends JFrame {
             ranobePanel.stopAutoScroll();
             ranobePanel.cancelViewTransition();
         }
-        this.currentView = viewKey;
-        if (!VIEW_READER.equals(viewKey)) {
+        if (VIEW_READER.equals(currentView) && !VIEW_READER.equals(viewKey)) {
             readerPanel.stopActiveFeatures();
         }
+        this.currentView = viewKey;
         if (VIEW_CONTINUE.equals(viewKey)) {
             continuePanel.refresh(storageService.getAllBooks(), mangaPanel.recentReading(), ranobePanel.recentReading());
         } else if (VIEW_LIBRARY.equals(viewKey)) {
@@ -341,7 +339,7 @@ public class MainWindow extends JFrame {
         pendingFocusView = null;
         if (VIEW_READER.equals(view)) readerPanel.focusText();
         else if (VIEW_LIBRARY.equals(view)) libraryPanel.focusBook(lastOpenedBook);
-        else if (VIEW_CONTINUE.equals(view)) continuePanel.focusFirst();
+        else if (VIEW_CONTINUE.equals(view)) continuePanel.focusBook(lastOpenedBook);
         else if (VIEW_STATS.equals(view)) statsAndNotesPanel.focusSearch();
     }
 
@@ -350,17 +348,43 @@ public class MainWindow extends JFrame {
     }
 
     private void openBookInReader(Book book, Component cover) {
-        lastOpenedBook = book.getId();
-        readerPanel.openBook(book);
-        switchView(VIEW_READER, true, cover);
+        openReader(book, null, cover);
     }
 
     private void openSavedPosition(String bookId, ReadingPosition position) {
         Book book = storageService.findBook(bookId);
-        if (book == null) return;
+        if (book == null) {
+            javax.swing.JOptionPane.showMessageDialog(this, "Книги больше нет в библиотеке.");
+            showView(currentView, true);
+            return;
+        }
+        openReader(book, position, null);
+    }
+
+    private void openReader(Book book, ReadingPosition position, Component cover) {
+        if (!VIEW_READER.equals(currentView)) {
+            readerReturnView = switch (currentView) {
+                case VIEW_CONTINUE, VIEW_STATS -> currentView;
+                default -> VIEW_LIBRARY;
+            };
+            readerPanel.setBackLabel(switch (readerReturnView) {
+                case VIEW_CONTINUE -> "Продолжить чтение";
+                case VIEW_STATS -> "Цитаты и статистика";
+                default -> "Полка";
+            });
+        }
         lastOpenedBook = book.getId();
         readerPanel.openBook(book, position);
-        switchView(VIEW_READER);
+        switchView(VIEW_READER, true, cover);
+    }
+
+    private void resumeChapter(String view, boolean started) {
+        if (started) {
+            switchView(view, false);
+        } else {
+            javax.swing.JOptionPane.showMessageDialog(this, "Сохранённая позиция больше недоступна.");
+            showView(VIEW_CONTINUE, false);
+        }
     }
 
     public void importBookFromSystem(File file) {

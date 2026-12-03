@@ -44,6 +44,7 @@ public class RanobePanel extends JPanel {
     };
     private final LatestRequest searchRequests = new LatestRequest();
     private final LatestRequest detailRequests = new LatestRequest();
+    private final LatestSwingRequest<RanobeChapterContent> chapterRequest = new LatestSwingRequest<>();
     private final Consumer<Boolean> onToggleSidebar;
 
     private final MotionCardPanel mainContainer = new MotionCardPanel("READER");
@@ -172,6 +173,10 @@ public class RanobePanel extends JPanel {
     void cancelViewTransition() {
         updates.cancel();
         resumeVersion++;
+        if (chapterRequest.cancel()) {
+            loadToken.incrementAndGet();
+            mainContainer.showCardImmediately("DETAILS");
+        }
         mainContainer.cancelTransition();
     }
 
@@ -406,16 +411,17 @@ public class RanobePanel extends JPanel {
         var recent = new ArrayList<>(historyRanobe.values());
         Collections.reverse(recent);
         return recent.stream().filter(item -> !lastReadChapterMap.getOrDefault(item.id, "").isBlank())
-                .limit(ContinueReadingPanel.LIMIT)
                 .map(item -> new ContinueReadingPanel.Entry(item.id, item.rusTitle.isBlank() ? item.title : item.rusTitle,
                         lastReadChapterMap.get(item.id)))
                 .toList();
     }
 
-    void resumeReading(String id) {
+    boolean resumeReading(String id) {
         RanobeItem item = historyRanobe.get(id);
         ChapterProgress progress = ChapterProgress.read(id, lastReadChapterMap, readerPrefs);
-        if (item != null && progress != null) showRanobeDetails(item, progress);
+        if (disposed || item == null || progress == null) return false;
+        showRanobeDetails(item, progress);
+        return true;
     }
 
     private void showRanobeDetails(RanobeItem item) {
@@ -427,10 +433,15 @@ public class RanobePanel extends JPanel {
         updates.cancel();
         long version = resumeVersion;
         final long request = detailRequests.next();
+        chapterRequest.cancel();
         loadToken.incrementAndGet();
+        currentContent = null;
+        currentPages = Collections.emptyList();
         this.currentRanobe = item;
-        historyRanobe.put(item.id, item);
-        saveListState();
+        if (resume == null && (historyRanobe.containsKey(item.id) || lastReadChapterMap.getOrDefault(item.id, "").isBlank())) {
+            historyRanobe.put(item.id, item);
+            saveListState();
+        }
 
         detailTitle.setText(item.getDisplayTitle());
         detailBadges.setText("RanobeLib   |   Рейтинг: " + item.rating + "   |   Статус: " + item.status);
@@ -439,6 +450,7 @@ public class RanobePanel extends JPanel {
 
         detailCover.setIcon(null);
         detailCover.setText("Загрузка...");
+        chapterSearchField.setText("");
         chapters.clear();
         chapterListModel.clear();
         chapterStatus.setText("Загрузка глав...");
@@ -466,13 +478,10 @@ public class RanobePanel extends JPanel {
                     filterChapters("");
                     chapterStatus.setText(loaded.isEmpty() ? "Главы не найдены" : " ");
                     if (resume != null && version == resumeVersion) {
-                        var chapter = resume.find(chapters.visible(), entry -> entry.id, entry -> entry.number);
-                        if (chapter == null) {
+                        int target = chapters.savedChapterIndex(resume);
+                        if (target < 0) {
                             chapterStatus.setText("Сохранённую главу не удалось определить. Выберите главу из списка.");
                         } else {
-                            int target = chapters.visible().indexOf(chapter);
-                            chapterJList.setSelectedIndex(target);
-                            chapterJList.ensureIndexIsVisible(target);
                             openChapterAtIndex(target);
                         }
                     }
@@ -506,8 +515,9 @@ public class RanobePanel extends JPanel {
         }
         if (!chapters.visible().isEmpty()) {
 
-            String last = (currentRanobe != null) ? lastReadChapterMap.getOrDefault(currentRanobe.id, "") : "";
-            int selectIdx = chapters.lastReadIndex(last);
+            ChapterProgress saved = currentRanobe == null ? null
+                    : ChapterProgress.read(currentRanobe.id, lastReadChapterMap, readerPrefs);
+            int selectIdx = Math.max(0, chapters.savedChapterIndex(saved));
             chapterJList.setSelectedIndex(selectIdx);
             chapterJList.ensureIndexIsVisible(selectIdx);
         }
@@ -572,6 +582,7 @@ public class RanobePanel extends JPanel {
         backBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         backBtn.addActionListener(e -> {
             stopAutoScroll();
+            chapterRequest.cancel();
             loadToken.incrementAndGet();
             mainContainer.showCard("DETAILS", this::showSidebar);
         });
@@ -756,7 +767,9 @@ public class RanobePanel extends JPanel {
         currentContent = null;
         currentPages = Collections.emptyList();
         currentPageIndex = 0;
-        final int token = loadToken.incrementAndGet();
+        loadToken.incrementAndGet();
+        chapterJList.setSelectedIndex(idx);
+        chapterJList.ensureIndexIsVisible(idx);
 
         stopAutoScroll();
         currentChapter = chapters.visible().get(idx);
@@ -768,7 +781,7 @@ public class RanobePanel extends JPanel {
                 + com.luminaread.util.HtmlSanitizer.escapeHtml(requestedChapter.number) + "…</h2>");
         mainContainer.showCard("READER");
 
-        workers.submit(() -> token == loadToken.get(), () -> {
+        chapterRequest.start(() -> {
             var loaded = ranobeService.fetchChapterContent(requestedChapter, requestedTitleId);
             if (loaded == null) throw new IllegalStateException("Пустой ответ источника");
             return loaded;
@@ -777,7 +790,7 @@ public class RanobePanel extends JPanel {
             if (requestedTitleId != null) {
                 historyRanobe.remove(requestedTitleId);
                 historyRanobe.put(requestedTitleId, currentRanobe);
-                ChapterProgress.remember(requestedTitleId, requestedChapter.id, requestedChapter.number,
+                ChapterProgress.remember(requestedTitleId, requestedChapter.id, requestedChapter.volume, requestedChapter.number,
                         lastReadChapterMap, readerPrefs);
                 saveListState();
             }
@@ -785,6 +798,7 @@ public class RanobePanel extends JPanel {
             renderChapterText();
         }, error -> {
             LOG.log(java.util.logging.Level.WARNING, "Ошибка загрузки главы ранобэ", error);
+            readerTitleLabel.setText(requestedChapter.toString());
             showChapterStatus("<h2>Не удалось загрузить главу</h2>"
                     + "<p>Возможно, глава платная или доступна только на сайте.</p>");
         });
@@ -814,9 +828,10 @@ public class RanobePanel extends JPanel {
     }
 
     private void resetScrollPosition() {
+        int token = loadToken.get();
         SmoothScrollUtil.resetScroll(readerScrollPane, 0);
         SwingUtilities.invokeLater(() -> {
-            if (readerScrollPane != null) {
+            if (!disposed && token == loadToken.get()) {
                 SmoothScrollUtil.resetScroll(readerScrollPane, 0);
             }
         });
@@ -883,6 +898,7 @@ public class RanobePanel extends JPanel {
         Color text = getThemeText();
         RanobeReaderRenderer.render(textEditorPane, readerScrollPane, body, getThemeBackground(), text, text,
                 ModernUiFactory.uiFont(Font.PLAIN, 14).getFamily(), 14, 1.4, textBlockWidth, false);
+        resetScrollPosition();
     }
 
     private Color getThemeBackground() {

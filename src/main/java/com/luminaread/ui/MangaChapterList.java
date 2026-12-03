@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import com.luminaread.model.manga.MangaChapter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -20,16 +21,16 @@ final class MangaChapterList {
 
     void setChapters(List<MangaChapter> chapters) {
         all = List.copyOf(chapters);
-        boolean ru = false, en = false;
+        var found = new LinkedHashSet<String>();
         for (MangaChapter chapter : all) {
-            ru |= "ru".equalsIgnoreCase(chapter.language);
-            en |= "en".equalsIgnoreCase(chapter.language);
+            found.add(chapter.language.toLowerCase(Locale.ROOT));
         }
-        List<String> found = new ArrayList<>();
-        if (ru) found.add("ru");
-        if (en) found.add("en");
-        languages = List.copyOf(found);
-        language = found.isEmpty() ? "" : found.get(0);
+        List<String> ordered = new ArrayList<>();
+        if (found.remove("ru")) ordered.add("ru");
+        if (found.remove("en")) ordered.add("en");
+        ordered.addAll(found);
+        languages = List.copyOf(ordered);
+        language = languages.isEmpty() ? "" : languages.get(0);
         refresh();
     }
 
@@ -56,7 +57,7 @@ final class MangaChapterList {
     private void refresh() {
         List<MangaChapter> filtered = new ArrayList<>();
         for (MangaChapter chapter : all) {
-            if (language.isEmpty() || language.equalsIgnoreCase(chapter.language)) filtered.add(chapter);
+            if (language.equalsIgnoreCase(chapter.language)) filtered.add(chapter);
         }
         if (!ascending) Collections.reverse(filtered);
         visible = List.copyOf(filtered);
