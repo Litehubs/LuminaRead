@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import com.luminaread.parser.PdfPages;
 import com.luminaread.parser.PdfPages.PageSize;
+import com.luminaread.parser.PdfTextLayer.Box;
 
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -14,8 +15,6 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
-import java.awt.event.MouseAdapter;
-import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.BitSet;
@@ -34,6 +33,7 @@ final class PdfPageStrip extends JScrollPane {
 
     private final IntConsumer onScroll;
     private final Consumer<Boolean> showRetry;
+    private final PdfTextTools textTools;
     private final Canvas canvas = new Canvas();
     private final LatestSwingRequest<List<PageSize>> sizeRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<BufferedImage> renderRequest = new LatestSwingRequest<>();
@@ -54,21 +54,19 @@ final class PdfPageStrip extends JScrollPane {
     private int layoutHeight;
     private int rendering = -1;
     private boolean sizeFailed;
+    private Anchor pendingMatch;
 
-    PdfPageStrip(IntConsumer onScroll, Consumer<Boolean> showRetry) {
+    PdfPageStrip(IntConsumer onScroll, Consumer<Boolean> showRetry, PdfTextTools textTools) {
         super(VERTICAL_SCROLLBAR_ALWAYS, HORIZONTAL_SCROLLBAR_AS_NEEDED);
         this.onScroll = onScroll;
         this.showRetry = showRetry;
+        this.textTools = textTools;
         getAccessibleContext().setAccessibleName("Область непрерывного просмотра PDF");
         setViewportView(canvas);
         canvas.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
         canvas.setFocusable(true);
         canvas.getAccessibleContext().setAccessibleName("Страницы PDF");
-        canvas.addMouseListener(new MouseAdapter() {
-            @Override public void mousePressed(MouseEvent event) {
-                canvas.requestFocusInWindow();
-            }
-        });
+        textTools.install(canvas, this::locateText);
         FocusCue.follow(canvas, this);
         getVerticalScrollBar().setUnitIncrement(36);
         getHorizontalScrollBar().setUnitIncrement(36);
@@ -97,6 +95,7 @@ final class PdfPageStrip extends JScrollPane {
         source = null;
         sizes = List.of();
         layout = null;
+        pendingMatch = null;
         sizeFailed = false;
         failedPages.clear();
         images.clear();
@@ -109,14 +108,32 @@ final class PdfPageStrip extends JScrollPane {
 
     void showPage(int index) {
         page = index;
+        pendingMatch = null;
+        position(null);
+    }
+
+    void reveal(Box box) {
+        var anchor = new Anchor(box.x() + box.width() / 2, box.y() + box.height() / 2);
+        if (layout == null) pendingMatch = anchor;
+        else position(anchor);
+    }
+
+    private void position(Anchor anchor) {
         if (layout == null) return;
         positioning = true;
         try {
-            moveViewport(null);
+            moveViewport(anchor);
         } finally {
             positioning = false;
         }
         updateVisiblePages();
+    }
+
+    private PdfTextTools.PagePoint locateText(Point point) {
+        if (layout == null) return null;
+        int index = layout.pageAt(point.y);
+        if (!images.containsKey(index)) return null;
+        return PdfTextTools.PagePoint.at(index, point, layout.bounds(index, canvas.getWidth()));
     }
 
     void setScale(boolean fitPage, double zoom) {
@@ -172,7 +189,9 @@ final class PdfPageStrip extends JScrollPane {
     private void relayout() {
         if (sizes.isEmpty() || getWidth() <= 0 || getHeight() <= 0) return;
         Rectangle visible = getViewport().getViewRect();
-        Anchor anchor = layout == null || visible.isEmpty() ? null : anchor(visible);
+        Anchor anchor = pendingMatch;
+        if (anchor == null && layout != null && !visible.isEmpty()) anchor = anchor(visible);
+        pendingMatch = null;
         layoutWidth = getWidth();
         layoutHeight = getHeight();
         var insets = getInsets();
@@ -329,6 +348,7 @@ final class PdfPageStrip extends JScrollPane {
                 BufferedImage image = images.get(index);
                 if (image != null) {
                     new PdfPageIcon(image, bounds.width, bounds.height).paintIcon(this, graphics, bounds.x, bounds.y);
+                    textTools.paintHighlights(graphics, index, bounds);
                 } else {
                     graphics.setColor(Color.WHITE);
                     graphics.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);

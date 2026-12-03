@@ -4,6 +4,8 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
@@ -101,6 +103,20 @@ class PdfPagesTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test void aRestrictedPageCanBeViewedButCannotBeRenderedForExtraction() throws Exception {
+        Path source = directory.resolve("restricted.pdf");
+        try (var document = new PDDocument()) {
+            addScan(document, Color.RED, 0);
+            var permissions = new AccessPermission();
+            permissions.setCanExtractContent(false);
+            document.protect(new StandardProtectionPolicy("owner", "", permissions));
+            document.save(source.toFile());
+        }
+
+        assertEquals(180, PdfPages.render(source, 0, 180).getHeight());
+        assertThrows(IOException.class, () -> PdfPages.renderForExtraction(source, 0, 180));
     }
 
     private static void addScan(PDDocument document, Color color, int rotation) throws IOException {

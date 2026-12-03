@@ -28,6 +28,9 @@ final class PdfPageWorker {
             if ("sizes".equals(args[0])) {
                 writeSizes(document, Integer.parseInt(args[1]));
             } else {
+                if (Boolean.parseBoolean(args[2]) && !document.getCurrentAccessPermission().canExtractContent()) {
+                    throw new IOException("Документ ограничивает извлечение текста");
+                }
                 renderPage(document, Integer.parseInt(args[0]), Integer.parseInt(args[1]));
             }
         }
