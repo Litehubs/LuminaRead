@@ -50,6 +50,15 @@ public final class PdfPages {
     }
 
     public static BufferedImage render(Path path, int pageIndex, int maxEdge) throws IOException, InterruptedException {
+        return render(path, pageIndex, maxEdge, false);
+    }
+
+    static BufferedImage renderForExtraction(Path path, int pageIndex, int maxEdge) throws IOException, InterruptedException {
+        return render(path, pageIndex, maxEdge, true);
+    }
+
+    private static BufferedImage render(Path path, int pageIndex, int maxEdge, boolean extract)
+            throws IOException, InterruptedException {
         if (pageIndex < 0 || pageIndex >= PdfParser.MAX_PAGES || maxEdge <= 0 || maxEdge > MAX_EDGE) {
             throw new IllegalArgumentException("Недопустимый номер или размер страницы PDF");
         }
@@ -59,7 +68,7 @@ public final class PdfPages {
             output = Files.createTempFile("luminaread-pdf-page-", ".rgb");
             long limit = bytes(maxEdge, maxEdge);
             PdfWorkerProcess.run(PdfPageWorker.class, path, output, limit, WORKER_TIMEOUT, Integer.toString(pageIndex),
-                    Integer.toString(maxEdge));
+                    Integer.toString(maxEdge), Boolean.toString(extract));
             return readImage(output, maxEdge);
         } finally {
             PdfWorkerProcess.deleteTemporaryFile(output);

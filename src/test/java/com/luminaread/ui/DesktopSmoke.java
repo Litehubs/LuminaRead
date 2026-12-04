@@ -42,10 +42,17 @@ import javax.swing.table.JTableHeader;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Font;
 import java.awt.GraphicsEnvironment;
+import java.awt.RenderingHints;
+import java.awt.Toolkit;
 import java.awt.Window;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -53,6 +60,7 @@ import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -60,6 +68,9 @@ import java.util.function.BooleanSupplier;
 
 /** Visible-frame smoke scenario, run separately from the headless unit suite with an isolated profile. */
 public final class DesktopSmoke {
+    private static final Color PDF_MATCH_TINT = new Color(255, 219, 159);
+    private static final Color PDF_SELECTION_TINT = new Color(168, 203, 255);
+
     private DesktopSmoke() {}
 
     public static void main(String[] args) throws Exception {
@@ -191,7 +202,8 @@ public final class DesktopSmoke {
             verifyBackupDialog(windows[0], storage, archive);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
-            verifyTextPdf(windows[0], storage, profile);
+            verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"));
+            if (List.of(args).contains("--check-ocr")) verifyOcrPdf(windows[0], profile);
             String pdfId = verifyPdfViewer(windows[0], storage, profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
@@ -211,20 +223,22 @@ public final class DesktopSmoke {
         }
     }
 
-    private static void verifyTextPdf(MainWindow window, LibraryStorageService storage, Path profile) throws Exception {
+    private static void verifyTextPdf(MainWindow window, LibraryStorageService storage, Path profile,
+                                      boolean checkClipboard) throws Exception {
         Path pdf = profile.resolve("Selectable text.pdf");
         String marker = "Selectable PDF text";
         try (var document = new PDDocument()) {
-            var page = new PDPage(new PDRectangle(360, 540));
-            document.addPage(page);
-            try (var stream = new PDPageContentStream(document, page)) {
-                stream.beginText();
-                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 16);
-                stream.newLineAtOffset(30, 490);
-                stream.showText(marker);
-                stream.endText();
+            for (int index = 0; index < 2; index++) {
+                var page = new PDPage(new PDRectangle(360, 540));
+                document.addPage(page);
+                try (var stream = new PDPageContentStream(document, page)) {
+                    stream.beginText();
+                    stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 16);
+                    stream.newLineAtOffset(30, 490);
+                    stream.showText(marker);
+                    stream.endText();
+                }
             }
-            document.addPage(new PDPage(new PDRectangle(360, 540)));
             document.save(pdf.toFile());
         }
         var reader = find(window, ReaderPanel.class);
@@ -242,6 +256,7 @@ public final class DesktopSmoke {
         await(editor::isShowing, "return to PDF text");
         onEdt(() -> button(reader, "Страницы PDF").doClick());
         await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "keep the physical page after switching modes");
+        verifyPhysicalPdfText(reader, marker, checkClipboard);
 
         Book book = storage.getAllBooks().stream().filter(entry -> entry.getTitle().equals("Selectable text"))
                 .findFirst().orElseThrow();
@@ -254,6 +269,171 @@ public final class DesktopSmoke {
         storage.flushProgress();
         require(!new LibraryStorageService().findBook(book.getId()).isPdfPageView(),
                 "Leaving the reader before the text viewport was ready lost the selected PDF mode");
+    }
+
+    private static void verifyPhysicalPdfText(ReaderPanel reader, String marker, boolean checkClipboard)
+            throws Exception {
+        var viewer = find(reader, PdfViewer.class);
+        var sheet = find(viewer, JLabel.class, "Страница PDF");
+        var field = openPdfSearch(viewer, marker.toUpperCase(Locale.ROOT));
+        await(() -> pdfFindStatus(viewer, "2 / 2") && pdfTextTint(sheet, PDF_MATCH_TINT, .06, .06, .65, .12),
+                "find and highlight the matching phrase on physical PDF page two");
+        var next = find(viewer, JButton.class, "Следующее совпадение в PDF");
+        onEdt(() -> next.doClick(0));
+        await(() -> pdfFindStatus(viewer, "1 / 2") && pdfPageShows(reader, "1 / 2", Color.WHITE)
+                        && pdfTextTint(sheet, PDF_MATCH_TINT, .06, .06, .65, .12),
+                "wrap to the first match and highlight its location on physical PDF page one");
+        onEdt(() -> field.setText("   "));
+        await(() -> pdfFindStatus(viewer, "") && !pdfTextTint(sheet, PDF_MATCH_TINT, .06, .06, .65, .12),
+                "clear the PDF search status and highlight when the input is blank");
+        var close = find(viewer, JButton.class, "Закрыть поиск по тексту PDF");
+        onEdt(() -> {
+            close.doClick(0);
+            dragPdfText(sheet);
+        });
+        await(() -> pdfTextTint(sheet, PDF_SELECTION_TINT, .06, .06, .65, .12),
+                "highlight text selected by dragging on a physical PDF page");
+        verifyPdfCopyShortcut(sheet, marker, checkClipboard);
+
+        var continuous = find(viewer, JCheckBox.class, "Вертикальная прокрутка");
+        onEdt(() -> continuous.doClick(0));
+        openPdfSearch(viewer, marker);
+        await(() -> continuous.isSelected() && pdfFindStatus(viewer, "1 / 2"), "find text in the PDF page strip");
+        onEdt(() -> next.doClick(0));
+        await(() -> pdfFindStatus(viewer, "2 / 2") && pdfPageNumberShows(viewer, "2 / 2"),
+                "reveal the next match in the PDF page strip");
+        onEdt(() -> {
+            close.doClick(0);
+            continuous.doClick(0);
+        });
+        await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "keep the PDF match page when leaving the strip");
+    }
+
+    private static void verifyOcrPdf(MainWindow window, Path profile) throws Exception {
+        Path pdf = profile.resolve("Offline recognition.pdf");
+        String marker = "FROSTED HORIZON";
+        var pixels = new BufferedImage(1200, 500, BufferedImage.TYPE_INT_RGB);
+        var graphics = pixels.createGraphics();
+        try {
+            graphics.setColor(Color.WHITE);
+            graphics.fillRect(0, 0, pixels.getWidth(), pixels.getHeight());
+            graphics.setColor(Color.BLACK);
+            graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 94));
+            graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            graphics.drawString(marker, 70, 260);
+        } finally {
+            graphics.dispose();
+        }
+        try (var document = new PDDocument()) {
+            var page = new PDPage(new PDRectangle(360, 150));
+            document.addPage(page);
+            try (var stream = new PDPageContentStream(document, page)) {
+                stream.drawImage(LosslessFactory.createFromImage(document, pixels), 0, 0, 360, 150);
+            }
+            document.save(pdf.toFile());
+        }
+
+        var reader = find(window, ReaderPanel.class);
+        var viewer = find(reader, PdfViewer.class);
+        var sheet = find(viewer, JLabel.class, "Страница PDF");
+        onEdt(() -> window.importBookFromSystem(pdf.toFile()));
+        await(() -> sheet.isShowing() && sheet.getIcon() != null && pdfPageNumberShows(viewer, "1 / 1"),
+                "display the PDF with raster text");
+        openPdfSearch(viewer, marker);
+        await(() -> pdfFindStatus(viewer, "Совпадений нет") && availableButton(viewer, "Распознать скан"),
+                "confirm that the scanned PDF has no embedded match");
+        onEdt(() -> button(viewer, "Распознать скан").doClick(0));
+        await(() -> pdfFindStatus(viewer, "1 / 1") && pdfTextTint(sheet, PDF_MATCH_TINT, .04, .3, .92, .58),
+                "recognize the scan offline and highlight the existing search query");
+        onEdt(() -> button(reader, "< Полка").doClick(0));
+        await(() -> find(window, LibraryPanel.class).isShowing(), "return to the library after OCR");
+    }
+
+    private static JTextField openPdfSearch(PdfViewer viewer, String query) throws Exception {
+        onEdt(() -> {
+            require(availableButton(viewer, "Найти в PDF"), "Missing physical PDF search action");
+            button(viewer, "Найти в PDF").doClick(0);
+        });
+        var field = find(viewer, JTextField.class, "Поиск по тексту PDF");
+        require(field != null, "Missing accessible PDF search input");
+        await(field::isShowing, "show the PDF search input");
+        onEdt(() -> {
+            field.setText(query);
+            field.postActionEvent();
+        });
+        return field;
+    }
+
+    private static boolean pdfFindStatus(PdfViewer viewer, String status) {
+        var label = find(viewer, JLabel.class, "Состояние поиска в PDF");
+        return label != null && label.isShowing() && status.equals(label.getText());
+    }
+
+    private static boolean pdfTextTint(JLabel sheet, Color tint, double left, double top, double right, double bottom) {
+        var icon = sheet.getIcon();
+        if (!sheet.isShowing() || icon == null) return false;
+        int width = icon.getIconWidth();
+        int height = icon.getIconHeight();
+        int x = (int) (left * width);
+        int y = (int) (top * height);
+        int sampleWidth = (int) ((right - left) * width);
+        int sampleHeight = (int) ((bottom - top) * height);
+        if (sampleWidth < 1 || sampleHeight < 1) return false;
+        var sample = new BufferedImage(sampleWidth, sampleHeight, BufferedImage.TYPE_INT_RGB);
+        var graphics = sample.createGraphics();
+        try {
+            graphics.translate(-(sheet.getWidth() - width) / 2 - x, -(sheet.getHeight() - height) / 2 - y);
+            sheet.printAll(graphics);
+        } finally {
+            graphics.dispose();
+        }
+        for (int row = 0; row < sampleHeight; row++) {
+            for (int column = 0; column < sampleWidth; column++) {
+                var actual = new Color(sample.getRGB(column, row));
+                if (Math.abs(actual.getRed() - tint.getRed()) < 4
+                        && Math.abs(actual.getGreen() - tint.getGreen()) < 4
+                        && Math.abs(actual.getBlue() - tint.getBlue()) < 4) return true;
+            }
+        }
+        return false;
+    }
+
+    private static void dragPdfText(JLabel sheet) {
+        var icon = sheet.getIcon();
+        int width = icon.getIconWidth();
+        int height = icon.getIconHeight();
+        int x = (sheet.getWidth() - width) / 2;
+        int y = (sheet.getHeight() - height) / 2 + (int) (.087 * height);
+        int start = x + (int) (.07 * width);
+        int end = x + width / 2;
+        long now = System.currentTimeMillis();
+        sheet.dispatchEvent(new MouseEvent(sheet, MouseEvent.MOUSE_PRESSED, now, InputEvent.BUTTON1_DOWN_MASK,
+                start, y, 1, false, MouseEvent.BUTTON1));
+        sheet.dispatchEvent(new MouseEvent(sheet, MouseEvent.MOUSE_DRAGGED, now, InputEvent.BUTTON1_DOWN_MASK,
+                end, y, 0, false, MouseEvent.NOBUTTON));
+        sheet.dispatchEvent(new MouseEvent(sheet, MouseEvent.MOUSE_RELEASED, now, 0,
+                end, y, 1, false, MouseEvent.BUTTON1));
+    }
+
+    private static void verifyPdfCopyShortcut(JLabel sheet, String expected, boolean checkClipboard) throws Exception {
+        var toolkit = Toolkit.getDefaultToolkit();
+        var shortcut = KeyStroke.getKeyStroke(KeyEvent.VK_C, toolkit.getMenuShortcutKeyMaskEx());
+        onEdt(() -> {
+            Object key = sheet.getInputMap().get(shortcut);
+            require(key != null && sheet.getActionMap().get(key) != null, "Missing PDF copy shortcut");
+        });
+        if (!checkClipboard) return;
+        var clipboard = toolkit.getSystemClipboard();
+        var previous = clipboard.getContents(null);
+        try {
+            onEdt(() -> {
+                Object key = sheet.getInputMap().get(shortcut);
+                sheet.getActionMap().get(key).actionPerformed(new ActionEvent(sheet, 0, "desktop smoke"));
+            });
+            require(expected.equals(clipboard.getData(DataFlavor.stringFlavor)), "The copied PDF text differs");
+        } finally {
+            clipboard.setContents(previous == null ? new StringSelection("") : previous, null);
+        }
     }
 
     private static String verifyPdfViewer(MainWindow window, LibraryStorageService storage, Path profile)

@@ -541,12 +541,12 @@ public class ReaderPanel extends JPanel {
         im.put(KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK), "findInBook");
         am.put("findInBook", new AbstractAction() {
             @Override public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (pdfView) {
-                    if (!currentContent.hasPdfText()) return;
-                    togglePdfView();
-                }
                 if (zenDistractionFree) toggleZenMode();
-                searchBar.focusField();
+                if (pdfView) {
+                    pdfViewer.focusFind();
+                } else {
+                    searchBar.focusField();
+                }
             }
         });
 

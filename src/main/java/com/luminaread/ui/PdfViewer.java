@@ -1,6 +1,7 @@
 package com.luminaread.ui;
 
 import com.luminaread.parser.PdfPages;
+import com.luminaread.parser.PdfTextLayer.Box;
 import com.luminaread.util.WeightedCache;
 import com.luminaread.util.WrapLayout;
 
@@ -26,6 +27,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.Graphics;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.awt.Point;
@@ -52,7 +54,12 @@ final class PdfViewer extends JPanel {
     private static final int MAX_DISPLAY_EDGE = 8192;
 
     private final IntConsumer onPageChanged;
-    private final JLabel sheet = new JLabel("", SwingConstants.CENTER);
+    private final JLabel sheet = new JLabel("", SwingConstants.CENTER) {
+        @Override protected void paintComponent(Graphics graphics) {
+            super.paintComponent(graphics);
+            if (getIcon() != null) textTools.paintHighlights(graphics, page, sheetBounds());
+        }
+    };
     private final JPanel canvas = new JPanel(new GridBagLayout());
     private final JScrollPane pageScroll = new JScrollPane(canvas);
     private final JLabel pageLabel = new JLabel("Страница");
@@ -64,8 +71,11 @@ final class PdfViewer extends JPanel {
     private final JComboBox<Zoom> scale = new JComboBox<>(Zoom.values());
     private final PdfZoomControls zoomControls = new PdfZoomControls(this::stepZoom);
     private final JCheckBox continuous = new JCheckBox("Вертикальная прокрутка");
+    private final JButton find = new JButton("Найти в PDF");
     private final JButton retry = new JButton("Повторить");
-    private final PdfPageStrip strip = new PdfPageStrip(this::pageScrolled, retry::setVisible);
+    private final PdfTextTools textTools = new PdfTextTools(() -> this.page, this::revealMatch, this::repaintPages,
+            this::focusPage);
+    private final PdfPageStrip strip = new PdfPageStrip(this::pageScrolled, retry::setVisible, textTools);
     private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private final PdfThumbnails thumbnails;
     private final LatestSwingRequest<BufferedImage> pageRequest = new LatestSwingRequest<>();
@@ -77,6 +87,7 @@ final class PdfViewer extends JPanel {
     private int page = -1;
     private boolean thumbnailsVisible;
     private BufferedImage image;
+    private Box pendingMatch;
 
     PdfViewer(IntConsumer onPageChanged) {
         super(new BorderLayout());
@@ -87,6 +98,8 @@ final class PdfViewer extends JPanel {
         sheet.getAccessibleContext().setAccessibleName("Страница PDF");
         canvas.setBorder(BorderFactory.createEmptyBorder(PAGE_PADDING, PAGE_PADDING, PAGE_PADDING, PAGE_PADDING));
         canvas.add(sheet);
+        textTools.install(sheet, point -> sheet.getIcon() == null ? null
+                : PdfTextTools.PagePoint.at(page, point, sheetBounds()));
         FocusCue.follow(sheet, pageScroll);
         pageScroll.getVerticalScrollBar().setUnitIncrement(36);
         pageScroll.getHorizontalScrollBar().setUnitIncrement(36);
@@ -149,6 +162,8 @@ final class PdfViewer extends JPanel {
         continuous.setToolTipText("Показывать страницы PDF одну за другой");
         continuous.setEnabled(false);
         continuous.addActionListener(event -> changeMode());
+        find.setEnabled(false);
+        find.addActionListener(event -> focusFind());
         retry.setVisible(false);
         retry.addActionListener(event -> {
             if (isContinuous()) strip.retry();
@@ -162,11 +177,16 @@ final class PdfViewer extends JPanel {
         toolbar.add(pageNavigation);
         toolbar.add(scaleControls);
         toolbar.add(continuous);
+        toolbar.add(find);
         toolbar.add(retry);
         toolbar.add(pageInputError);
+        JPanel top = new JPanel(new BorderLayout());
+        top.add(toolbar, BorderLayout.NORTH);
+        top.add(textTools, BorderLayout.SOUTH);
+        textTools.setOpaque(true);
 
         pageTimer.setRepeats(false);
-        add(toolbar, BorderLayout.NORTH);
+        add(top, BorderLayout.NORTH);
         add(thumbnails, BorderLayout.WEST);
         add(pageScroll, BorderLayout.CENTER);
         applyTheme(ThemePalette.byId(null));
@@ -177,6 +197,8 @@ final class PdfViewer extends JPanel {
         close();
         source = Objects.requireNonNull(path);
         pageCount = pages;
+        textTools.open(path, pages);
+        find.setEnabled(true);
         pageTotal.setText("/ " + pageCount);
         pageNumber.setEnabled(true);
         goToPage.setEnabled(true);
@@ -200,6 +222,7 @@ final class PdfViewer extends JPanel {
         int next = clampPage(target);
         if (next == page) return;
         page = next;
+        pendingMatch = null;
         updatePageControls();
         if (isContinuous()) {
             strip.showPage(page);
@@ -351,6 +374,39 @@ final class PdfViewer extends JPanel {
         (isContinuous() ? strip.pageCanvas() : sheet).requestFocusInWindow();
     }
 
+    void focusFind() {
+        if (source != null) textTools.showFind();
+    }
+
+    private void revealMatch(int index, Box box) {
+        if (index != page) onPageChanged.accept(index);
+        if (index != page || box == null) return;
+        if (isContinuous()) {
+            strip.reveal(box);
+        } else {
+            pendingMatch = box;
+            revealSinglePage();
+        }
+    }
+
+    private void revealSinglePage() {
+        if (pendingMatch == null || sheet.getIcon() == null) return;
+        sheet.scrollRectToVisible(PdfTextTools.pixels(pendingMatch, sheetBounds()));
+        pendingMatch = null;
+    }
+
+    private Rectangle sheetBounds() {
+        var icon = sheet.getIcon();
+        int width = icon.getIconWidth();
+        int height = icon.getIconHeight();
+        return new Rectangle((sheet.getWidth() - width) / 2, (sheet.getHeight() - height) / 2, width, height);
+    }
+
+    private void repaintPages() {
+        sheet.repaint();
+        strip.pageCanvas().repaint();
+    }
+
     Rectangle pageViewportBounds(Component ancestor) {
         JScrollPane viewport = isContinuous() ? strip : pageScroll;
         return SwingUtilities.convertRectangle(viewport, viewport.getViewport().getBounds(), ancestor);
@@ -389,6 +445,7 @@ final class PdfViewer extends JPanel {
 
     void applyTheme(ThemePalette theme) {
         toolbar.setBackground(theme.getSurface());
+        textTools.setBackground(theme.getSurface());
         toolbar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, theme.getBorder()));
         canvas.setBackground(theme.getBackdrop());
         pageScroll.setBackground(theme.getBackdrop());
@@ -403,9 +460,11 @@ final class PdfViewer extends JPanel {
         thumbnails.applyTheme(theme);
         strip.applyTheme(theme);
         zoomControls.applyTheme(theme);
+        textTools.applyTheme(theme);
         ModernUiFactory.styleTextField(pageNumber, theme);
         ModernUiFactory.styleComboBox(scale, theme);
         ModernUiFactory.styleCheckBox(continuous, theme);
+        ModernUiFactory.styleFlatButton(find, theme);
         ModernUiFactory.styleFlatButton(goToPage, theme);
         ModernUiFactory.styleFlatButton(retry, theme);
     }
@@ -416,6 +475,8 @@ final class PdfViewer extends JPanel {
         pageCount = 0;
         pageTimer.stop();
         pageRequest.cancel();
+        textTools.close();
+        pendingMatch = null;
         thumbnails.close();
         strip.close();
         pageCache = null;
@@ -423,6 +484,7 @@ final class PdfViewer extends JPanel {
         pageNumber.setEnabled(false);
         goToPage.setEnabled(false);
         continuous.setEnabled(false);
+        find.setEnabled(false);
         zoomControls.setStepEnabled(false, false);
         updatePageNumber();
         retry.setVisible(false);
@@ -455,6 +517,7 @@ final class PdfViewer extends JPanel {
         image = pageImage;
         sheet.setText(null);
         sizePage(false);
+        revealSinglePage();
     }
 
     private void sizePage(boolean preserveAnchor) {
