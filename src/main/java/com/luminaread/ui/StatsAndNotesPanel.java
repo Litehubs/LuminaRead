@@ -5,6 +5,7 @@ import static com.luminaread.util.HtmlSanitizer.escapeHtml;
 import com.luminaread.model.Book;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.util.WrapLayout;
 
@@ -225,9 +226,13 @@ public class StatsAndNotesPanel extends JPanel {
                 BorderFactory.createEmptyBorder(10, 8, 10, 12)
         ));
 
-        String notePart = hl.getNote().isBlank() ? "" : ("<br/><b>Заметка:</b> " + escapeHtml(hl.getNote()));
-        JLabel info = new JLabel("<html><b>" + escapeHtml(hl.getBookTitle()) + "</b> (" + escapeHtml(hl.getChapterTitle()) + ")<br/>"
-                + "<i>«" + escapeHtml(hl.getSelectedText()) + "»</i>" + notePart
+        PdfNoteAnchor pdfAnchor = hl.getPdfAnchor();
+        String place = pdfAnchor == null ? hl.getChapterTitle() : "Страница PDF " + (pdfAnchor.page() + 1L);
+        String quotePart = pdfAnchor != null && hl.getSelectedText().isBlank() ? ""
+                : "<br/><i>«" + escapeHtml(hl.getSelectedText()) + "»</i>";
+        String notePart = hl.getNote().isBlank() ? "" : "<br/><b>Заметка:</b> " + escapeHtml(hl.getNote());
+        JLabel info = new JLabel("<html><b>" + escapeHtml(hl.getBookTitle()) + "</b> (" + escapeHtml(place) + ")"
+                + quotePart + notePart
                 + "<br/><span style='font-size:10px;'>" + hl.getFormattedDate() + "</span></html>");
         info.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         info.setForeground(currentTheme.getTextPrimary());
@@ -235,17 +240,21 @@ public class StatsAndNotesPanel extends JPanel {
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         btns.setOpaque(false);
 
+        String actionTarget = (pdfAnchor == null ? "цитату" : "заметку") + " из книги «" + hl.getBookTitle() + "»";
+        if (pdfAnchor != null) actionTarget += " (" + place + ")";
+        ReadingPosition position = pdfAnchor == null
+                ? new ReadingPosition(hl.getChapterIndex(), 0, 0, hl.getTextStart(), null)
+                : ReadingPosition.forPdfNote(pdfAnchor);
         JButton goBtn = ModernUiFactory.createFlatButton("Открыть", currentTheme);
-        goBtn.getAccessibleContext().setAccessibleName("Открыть цитату из книги «" + hl.getBookTitle() + "»");
-        goBtn.addActionListener(e -> onJumpToBookPosition.accept(hl.getBookId(),
-                new ReadingPosition(hl.getChapterIndex(), 0, 0, hl.getTextStart(), null)));
+        goBtn.getAccessibleContext().setAccessibleName("Открыть " + actionTarget);
+        goBtn.addActionListener(e -> onJumpToBookPosition.accept(hl.getBookId(), position));
 
         JButton delBtn = ModernUiFactory.createFlatButton("Удалить", currentTheme);
-        delBtn.getAccessibleContext().setAccessibleName("Удалить цитату из книги «" + hl.getBookTitle() + "»");
-        delBtn.addActionListener(e -> {
-            UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить удаление цитаты.",
-                    () -> storageService.removeHighlight(hl.getId()), this::refreshData);
-        });
+        delBtn.getAccessibleContext().setAccessibleName("Удалить " + actionTarget);
+        String deleteError = pdfAnchor == null ? "Не удалось сохранить удаление цитаты."
+                : "Не удалось сохранить удаление заметки.";
+        delBtn.addActionListener(e -> UiPersistenceErrors.defer(this, storageService, deleteError,
+                () -> storageService.removeHighlight(hl.getId()), this::refreshData));
 
         btns.add(goBtn);
         btns.add(delBtn);

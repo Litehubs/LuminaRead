@@ -1,8 +1,10 @@
 package com.luminaread.ui;
 
-import com.luminaread.parser.PdfPages;
+import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.parser.PdfTextLayer.Box;
 import com.luminaread.service.PdfOcrCache;
+import com.luminaread.service.PdfSource;
 import com.luminaread.util.WeightedCache;
 import com.luminaread.util.WrapLayout;
 
@@ -42,6 +44,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 import java.util.logging.Level;
@@ -58,7 +61,11 @@ final class PdfViewer extends JPanel {
     private final JLabel sheet = new JLabel("", SwingConstants.CENTER) {
         @Override protected void paintComponent(Graphics graphics) {
             super.paintComponent(graphics);
-            if (getIcon() != null) textTools.paintHighlights(graphics, page, sheetBounds());
+            if (getIcon() != null) {
+                Rectangle bounds = sheetBounds();
+                notes.paint(graphics, page, bounds);
+                textTools.paintHighlights(graphics, page, bounds);
+            }
         }
     };
     private final JPanel canvas = new JPanel(new GridBagLayout());
@@ -68,6 +75,7 @@ final class PdfViewer extends JPanel {
     private final JLabel pageTotal = new JLabel();
     private final JButton goToPage = new JButton("Перейти");
     private final JLabel pageInputError = new JLabel();
+    private final JLabel noteStatus = new JLabel();
     private final JLabel scaleLabel = new JLabel("Масштаб");
     private final JComboBox<Zoom> scale = new JComboBox<>(Zoom.values());
     private final PdfZoomControls zoomControls = new PdfZoomControls(this::stepZoom);
@@ -75,6 +83,7 @@ final class PdfViewer extends JPanel {
     private final JButton find = new JButton("Найти в PDF");
     private final JButton retry = new JButton("Повторить");
     private final PdfTextTools textTools;
+    private final PdfPageNotes notes;
     private final PdfPageStrip strip;
     private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private final PdfThumbnails thumbnails;
@@ -82,7 +91,7 @@ final class PdfViewer extends JPanel {
     private final Timer pageTimer = new Timer(60, event -> loadPage());
     private WeightedCache<Integer, BufferedImage> pageCache;
 
-    private Path source;
+    private PdfSource.Session source;
     private int pageCount;
     private int page = -1;
     private boolean thumbnailsVisible;
@@ -93,7 +102,8 @@ final class PdfViewer extends JPanel {
         super(new BorderLayout());
         this.onPageChanged = Objects.requireNonNull(onPageChanged);
         textTools = new PdfTextTools(() -> page, this::revealMatch, this::repaintPages, this::focusPage, cache);
-        strip = new PdfPageStrip(this::pageScrolled, retry::setVisible, textTools);
+        notes = new PdfPageNotes(this::repaintPages, this::revealNote, this::showNoteStatus);
+        strip = new PdfPageStrip(this::pageScrolled, retry::setVisible, textTools, notes);
         thumbnails = new PdfThumbnails(onPageChanged);
         sheet.setFocusable(true);
         sheet.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
@@ -182,6 +192,8 @@ final class PdfViewer extends JPanel {
         toolbar.add(find);
         toolbar.add(retry);
         toolbar.add(pageInputError);
+        noteStatus.setVisible(false);
+        toolbar.add(noteStatus);
         JPanel top = new JPanel(new BorderLayout());
         top.add(toolbar, BorderLayout.NORTH);
         top.add(textTools, BorderLayout.SOUTH);
@@ -197,21 +209,22 @@ final class PdfViewer extends JPanel {
     void open(Path path, int pages, int initialPage) {
         if (pages < 1) throw new IllegalArgumentException("У PDF нет страниц");
         close();
-        source = Objects.requireNonNull(path);
+        source = new PdfSource.Session(path);
         pageCount = pages;
-        textTools.open(path, pages);
+        textTools.open(source, pages);
+        notes.open(source, pages);
         find.setEnabled(true);
         pageTotal.setText("/ " + pageCount);
         pageNumber.setEnabled(true);
         goToPage.setEnabled(true);
         continuous.setEnabled(true);
-        thumbnails.open(path, pages);
+        thumbnails.open(source, pages);
         setThumbnailsVisible(thumbnailsVisible);
         showActiveView();
         if (isContinuous()) {
             page = clampPage(initialPage);
             updatePageControls();
-            strip.open(path, pages, page);
+            strip.open(source, pages, page);
         } else {
             pageCache = new WeightedCache<>(2, 36L * 1024 * 1024);
             showPage(initialPage);
@@ -225,6 +238,7 @@ final class PdfViewer extends JPanel {
         if (next == page) return;
         page = next;
         pendingMatch = null;
+        textTools.clearSelection();
         updatePageControls();
         if (isContinuous()) {
             strip.showPage(page);
@@ -380,6 +394,27 @@ final class PdfViewer extends JPanel {
         if (source != null) textTools.showFind();
     }
 
+    PdfTextTools.NoteSelection noteSelection() {
+        return textTools.noteSelection();
+    }
+
+    void clearSelection() {
+        textTools.clearSelection();
+    }
+
+    void showNotes(List<Highlight> saved, PdfNoteAnchor target) {
+        notes.show(saved, target);
+    }
+
+    private void revealNote(int index, Box box) {
+        if (index == page) revealMatch(index, box);
+    }
+
+    private void showNoteStatus(String message) {
+        noteStatus.setText(message);
+        noteStatus.setVisible(!message.isEmpty());
+    }
+
     private void revealMatch(int index, Box box) {
         if (index != page) onPageChanged.accept(index);
         if (index != page || box == null) return;
@@ -458,6 +493,7 @@ final class PdfViewer extends JPanel {
         pageLabel.setForeground(theme.getTextPrimary());
         pageTotal.setForeground(theme.getTextPrimary());
         pageInputError.setForeground(theme.getTextPrimary());
+        noteStatus.setForeground(theme.getTextPrimary());
         scaleLabel.setForeground(theme.getTextPrimary());
         thumbnails.applyTheme(theme);
         strip.applyTheme(theme);
@@ -478,6 +514,7 @@ final class PdfViewer extends JPanel {
         pageTimer.stop();
         pageRequest.cancel();
         textTools.close();
+        notes.close();
         pendingMatch = null;
         thumbnails.close();
         strip.close();
@@ -495,17 +532,18 @@ final class PdfViewer extends JPanel {
 
     private void loadPage() {
         if (source == null || page < 0) return;
-        Path file = source;
+        PdfSource.Session file = source;
         int index = page;
         retry.setVisible(false);
         showMessage("Загрузка страницы…");
-        pageRequest.start(() -> PdfPages.render(file, index, PAGE_EDGE), result -> {
+        pageRequest.start(() -> file.render(index, PAGE_EDGE), result -> {
             pageCache.put(index, result, PdfPageIcon.bytes(result));
             displayPage(result);
         }, error -> {
             LOG.log(Level.WARNING, "Не удалось отобразить страницу PDF", error);
-            showMessage("Не удалось отобразить страницу " + (index + 1));
-            retry.setVisible(true);
+            showMessage(error instanceof PdfSource.Changed ? error.getMessage()
+                    : "Не удалось отобразить страницу " + (index + 1));
+            retry.setVisible(!(error instanceof PdfSource.Changed));
         });
     }
 

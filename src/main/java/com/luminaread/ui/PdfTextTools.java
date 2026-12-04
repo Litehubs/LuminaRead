@@ -1,8 +1,11 @@
 package com.luminaread.ui;
 
+import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.parser.PdfTextLayer.Box;
 import com.luminaread.parser.PdfTextLayer.Page;
 import com.luminaread.service.PdfOcrCache;
+import com.luminaread.service.PdfSource;
 import com.luminaread.ui.PdfTextSelection.Range;
 import com.luminaread.util.WrapLayout;
 
@@ -26,7 +29,6 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
@@ -82,16 +84,35 @@ final class PdfTextTools extends JPanel {
         updateStatus();
     }
 
-    void open(Path file, int pages) {
+    void open(PdfSource.Session file, int pages) {
         document.open(file, pages);
     }
 
     void close() {
         document.close();
+        clearSelection();
+        clearFind();
+    }
+
+    NoteSelection noteSelection() {
+        if (selection == null || dragStart == null || selectedBoxes.isEmpty()) return null;
+        int page = dragStart.page();
+        Page selectedPage = document.page(page);
+        String text = PdfTextSelection.text(selectedPage, selection).strip();
+        if (text.isEmpty()) return null;
+        if (text.length() > Highlight.MAX_PDF_QUOTE_LENGTH) {
+            throw new IllegalArgumentException("Выделите фрагмент поменьше.");
+        }
+        String identity = document.fingerprint();
+        if (identity == null) throw new IllegalArgumentException("Не удалось проверить версию PDF для заметки.");
+        return new NoteSelection(text, PdfPageNotes.anchor(page, identity, selectedPage, selection));
+    }
+
+    void clearSelection() {
         dragStart = dragEnd = null;
         selection = null;
         selectedBoxes = List.of();
-        clearFind();
+        repaintPages.run();
     }
 
     void showFind() {
@@ -151,7 +172,7 @@ final class PdfTextTools extends JPanel {
         }
     }
 
-    private static void paintBoxes(Graphics graphics, Rectangle bounds, List<Box> boxes, Color color) {
+    static void paintBoxes(Graphics graphics, Rectangle bounds, List<Box> boxes, Color color) {
         if (boxes.isEmpty()) return;
         Graphics highlight = graphics.create();
         try {
@@ -341,6 +362,8 @@ final class PdfTextTools extends JPanel {
                     (point.y - bounds.y) / (double) bounds.height) : null;
         }
     }
+
+    record NoteSelection(String text, PdfNoteAnchor anchor) {}
 
     private record Match(int page, Range range) {}
 }

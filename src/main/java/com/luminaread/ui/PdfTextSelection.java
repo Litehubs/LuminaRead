@@ -124,6 +124,10 @@ final class PdfTextSelection {
     }
 
     static List<PdfTextLayer.Box> boxes(PdfTextLayer.Page page, Range selection) {
+        return overlappingRanges(page, selection).stream().map(PdfTextLayer.Range::box).toList();
+    }
+
+    static List<PdfTextLayer.Range> overlappingRanges(PdfTextLayer.Page page, Range selection) {
         if (selection == null) return List.of();
         var ranges = page.ranges();
         int start = 0;
@@ -134,13 +138,9 @@ final class PdfTextSelection {
             else end = middle;
         }
 
-        var boxes = new ArrayList<PdfTextLayer.Box>();
-        for (int index = start; index < ranges.size(); index++) {
-            var range = ranges.get(index);
-            if (range.start() >= selection.end()) break;
-            boxes.add(range.box());
-        }
-        return List.copyOf(boxes);
+        int stop = start;
+        while (stop < ranges.size() && ranges.get(stop).start() < selection.end()) stop++;
+        return ranges.subList(start, stop);
     }
 
     static String text(PdfTextLayer.Page page, Range selection) {

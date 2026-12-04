@@ -1,6 +1,6 @@
 package com.luminaread.ui;
 
-import com.luminaread.parser.PdfPages;
+import com.luminaread.service.PdfSource;
 import com.luminaread.util.WeightedCache;
 
 import javax.swing.AbstractListModel;
@@ -16,7 +16,6 @@ import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.event.HierarchyEvent;
 import java.awt.image.BufferedImage;
-import java.nio.file.Path;
 import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -32,7 +31,7 @@ final class PdfThumbnails extends JScrollPane {
     private final LatestSwingRequest<BufferedImage> request = new LatestSwingRequest<>();
     private final Timer timer = new Timer(120, event -> loadVisibleThumbnail());
     private WeightedCache<Integer, Preview> cache;
-    private Path source;
+    private PdfSource.Session source;
     private int requested = -1;
     private boolean selecting;
 
@@ -77,8 +76,8 @@ final class PdfThumbnails extends JScrollPane {
         setVisible(false);
     }
 
-    void open(Path path, int pages) {
-        source = path;
+    void open(PdfSource.Session file, int pages) {
+        source = file;
         cache = new WeightedCache<>(128, 12L * 1024 * 1024);
         list.setModel(new AbstractListModel<>() {
             @Override public int getSize() { return pages; }
@@ -138,9 +137,9 @@ final class PdfThumbnails extends JScrollPane {
     }
 
     private void load(int page) {
-        Path file = source;
+        PdfSource.Session file = source;
         requested = page;
-        request.start(() -> PdfPages.render(file, page, THUMB_EDGE), image -> {
+        request.start(() -> file.render(page, THUMB_EDGE), image -> {
             double factor = Math.min((double) THUMB_WIDTH / image.getWidth(), (double) THUMB_HEIGHT / image.getHeight());
             finish(page, new Preview(PdfPageIcon.scaled(image, factor)), PdfPageIcon.bytes(image));
         }, error -> {

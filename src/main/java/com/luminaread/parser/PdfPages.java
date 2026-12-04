@@ -16,6 +16,7 @@ import java.util.concurrent.Semaphore;
 /** Reads page dimensions and renders physical PDF pages. Call from a worker thread. */
 public final class PdfPages {
     public static final int MAX_EDGE = 3072;
+    public static final long MAX_SOURCE_BYTES = 512L * 1024 * 1024;
     private static final Semaphore WORKER_SLOTS = new Semaphore(2, true);
     private static final Duration WORKER_TIMEOUT = Duration.ofSeconds(PdfWorkerProcess.WINDOWS ? 75 : 30);
 

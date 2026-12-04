@@ -2,7 +2,10 @@ package com.luminaread.service;
 
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.model.ReaderSettings;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -11,6 +14,8 @@ import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -22,6 +27,60 @@ import static org.junit.jupiter.api.Assumptions.abort;
 
 class LibraryBackupTest {
     @TempDir Path home;
+
+    @Test void preservesPdfNoteAnchorsThroughReopenAndBackupRestore() throws Exception {
+        Path source = home.resolve("source");
+        var library = new LibraryStorageService(source);
+        Path pdf = home.resolve("book.pdf");
+        try (var document = new PDDocument()) {
+            document.addPage(new PDPage());
+            document.addPage(new PDPage());
+            document.save(pdf.toFile());
+        }
+        var book = library.importBookFile(pdf.toFile(), false);
+        String fingerprint = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(pdf)));
+        double[] boxes = {0.125, 0.25, 0.5, 0.0625, 0.125, 0.375, 0.25, 0.0625};
+        var anchor = new PdfNoteAnchor(1, fingerprint, boxes);
+        var pdfNote = Highlight.forPdf(book.getId(), book.getTitle(), anchor, "Цитата", "Заметка", "#abc");
+        var textNote = new Highlight(book.getId(), book.getTitle(), 0, "Глава", "Текст", "", null);
+        textNote.setTextRange(2, 7);
+        library.addHighlight(textNote);
+        library.addHighlight(pdfNote);
+
+        boxes[0] = 0;
+        pdfNote.getPdfAnchor().boxes()[0] = 0;
+        var reopened = new LibraryStorageService(source);
+        var reloaded = reopened.getHighlights(book.getId());
+        assertEquals(anchor, reloaded.get(0).getPdfAnchor());
+        assertEquals(0.125, reloaded.get(0).getPdfAnchor().boxes()[0]);
+        assertNull(reloaded.get(1).getPdfAnchor());
+
+        Path archive = home.resolve("pdf-notes.zip");
+        new LibraryBackup(reopened).exportTo(archive, false);
+        Path destination = home.resolve("destination");
+        var backup = new LibraryBackup(new LibraryStorageService(destination));
+        backup.stageRestore(archive, backup.inspect(archive));
+
+        var restored = new LibraryStorageService(destination);
+        var restoredNotes = restored.getHighlights(book.getId());
+        assertEquals(pdfNote.getId(), restoredNotes.get(0).getId());
+        assertEquals(anchor, restoredNotes.get(0).getPdfAnchor());
+        assertEquals("Страница 2", restoredNotes.get(0).getChapterTitle());
+        assertEquals("Цитата", restoredNotes.get(0).getSelectedText());
+        assertEquals("Заметка", restoredNotes.get(0).getNote());
+        assertFalse(restoredNotes.get(0).hasTextRange());
+        assertEquals("#aabbcc", restoredNotes.get(0).getColorHex());
+        assertNull(restoredNotes.get(1).getPdfAnchor());
+        assertEquals(2, restoredNotes.get(1).getTextStart());
+        assertEquals(7, restoredNotes.get(1).getTextEnd());
+
+        Path markdown = home.resolve("notes.md");
+        restored.exportNotesAndHighlightsToMarkdown(markdown.toFile());
+        String exported = Files.readString(markdown);
+        assertTrue(exported.contains("— Страница 2"));
+        assertTrue(exported.contains("> Цитата"));
+        assertTrue(exported.contains("> Заметка"));
+    }
 
     @Test void movesBooksAndTheirReadingDataToAnotherProfile() throws Exception {
         var original = new LibraryStorageService(home.resolve("original"));

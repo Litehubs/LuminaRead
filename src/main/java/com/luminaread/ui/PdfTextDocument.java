@@ -4,11 +4,10 @@ import com.luminaread.parser.PdfOcr;
 import com.luminaread.parser.PdfTextLayer;
 import com.luminaread.parser.PdfTextLayer.Page;
 import com.luminaread.service.PdfOcrCache;
-import com.luminaread.service.PdfOcrSource;
+import com.luminaread.service.PdfSource;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.List;
@@ -28,8 +27,9 @@ final class PdfTextDocument {
     private final LatestSwingRequest<Loaded> layer = new LatestSwingRequest<>();
     private final LatestSwingRequest<Recognized> ocr = new LatestSwingRequest<>();
     private final BitSet recognized = new BitSet();
-    private Path file;
-    private PdfOcrSource source;
+    private PdfSource.Session file;
+    private PdfSource source;
+    private String fingerprint;
     private CacheAccess cacheAccess;
     private int count;
     private List<Page> pages = List.of();
@@ -50,8 +50,8 @@ final class PdfTextDocument {
         this.cache = cache;
     }
 
-    void open(Path path, int pages) {
-        file = path;
+    void open(PdfSource.Session session, int pages) {
+        file = session;
         count = pages;
     }
 
@@ -60,6 +60,7 @@ final class PdfTextDocument {
         ocr.cancel();
         file = null;
         source = null;
+        fingerprint = null;
         cacheAccess = null;
         pages = List.of();
         loading = restricted = batch = limitReached = cacheFailed = false;
@@ -71,14 +72,15 @@ final class PdfTextDocument {
 
     void load() {
         if (file == null || loading || ready()) return;
-        Path path = file;
+        PdfSource.Session session = file;
         int pageCount = count;
         error = "";
         loading = true;
         changed.run();
-        layer.start(() -> read(path, pageCount), loaded -> {
+        layer.start(() -> read(session, pageCount), loaded -> {
             loading = false;
             source = loaded.source();
+            fingerprint = loaded.fingerprint();
             cacheAccess = loaded.cacheAccess();
             cacheFailed = loaded.cacheFailed();
             pages = new ArrayList<>(loaded.embedded().pages());
@@ -93,7 +95,7 @@ final class PdfTextDocument {
             LOG.log(Level.WARNING, "Не удалось прочитать текстовый слой PDF", ex);
             loading = batch = false;
             priority = -1;
-            error = ex instanceof PdfOcrSource.Changed ? ex.getMessage() : "Не удалось прочитать текст PDF";
+            error = ex instanceof PdfSource.Changed ? ex.getMessage() : "Не удалось прочитать текст PDF";
             changed.run();
         });
     }
@@ -104,30 +106,49 @@ final class PdfTextDocument {
     int revision() { return revision; }
     boolean hasRecognizedPages() { return !recognized.isEmpty(); }
     boolean cacheFailed() { return cacheFailed; }
+    String fingerprint() { return fingerprint; }
 
-    private Loaded read(Path path, int pageCount) throws IOException, InterruptedException {
-        PdfOcrSource version = PdfOcrSource.open(path);
+    private Loaded read(PdfSource.Session session, int pageCount) throws IOException, InterruptedException {
+        PdfSource version = session.verify();
+        String identity = null;
+        try {
+            identity = version.fingerprint();
+        } catch (PdfSource.Changed | InterruptedIOException ex) {
+            throw ex;
+        } catch (IOException | SecurityException ex) {
+            LOG.log(Level.WARNING, "Не удалось определить версию PDF", ex);
+        }
         var embedded = PdfTextLayer.read(version.file(), pageCount);
         version.verify();
-        if (!embedded.extractAllowed() || embedded.pages().stream().noneMatch(page -> page.text().isBlank())) {
-            return new Loaded(version, embedded, null, Map.of(), false);
+        if (!embedded.extractAllowed()) return new Loaded(version, embedded, null, null, Map.of(), false);
+        if (identity != null) {
+            try {
+                version.verifyForCache(identity);
+            } catch (PdfSource.Changed | InterruptedIOException ex) {
+                throw ex;
+            } catch (IOException | SecurityException ex) {
+                LOG.log(Level.WARNING, "Не удалось проверить версию PDF", ex);
+                identity = null;
+            }
         }
+        if (embedded.pages().stream().noneMatch(page -> page.text().isBlank())) {
+            return new Loaded(version, embedded, identity, null, Map.of(), false);
+        }
+        if (identity == null) return new Loaded(version, embedded, null, null, Map.of(), true);
 
-        CacheAccess access = null;
+        CacheAccess access = new CacheAccess(identity, cache.open(identity, pageCount));
         Map<Integer, Page> cached = Map.of();
         boolean failed = false;
         try {
-            String fingerprint = version.fingerprint();
-            access = new CacheAccess(fingerprint, cache.open(fingerprint, pageCount));
             cached = access.session().load();
-        } catch (PdfOcrSource.Changed | InterruptedIOException ex) {
+        } catch (InterruptedIOException ex) {
             throw ex;
         } catch (IOException | SecurityException ex) {
             LOG.log(Level.WARNING, "Не удалось прочитать кэш OCR", ex);
             failed = true;
         }
         version.verify();
-        return new Loaded(version, embedded, access, cached, failed);
+        return new Loaded(version, embedded, identity, access, cached, failed);
     }
 
     Page page(int index) {
@@ -194,7 +215,7 @@ final class PdfTextDocument {
             changed.run();
             return;
         }
-        PdfOcrSource version = source;
+        PdfSource version = source;
         CacheAccess access = cacheAccess;
         int leftChars = MAX_TEXT_CHARS - chars;
         int leftRanges = MAX_RANGES - ranges;
@@ -210,7 +231,7 @@ final class PdfTextDocument {
             if (ex instanceof PdfOcr.Unavailable) {
                 error = PdfOcr.BUILTIN_AVAILABLE ? "Распознавание Vision недоступно"
                         : "Для распознавания нужен Tesseract с языковыми данными";
-            } else if (ex instanceof PdfOcrSource.Changed) {
+            } else if (ex instanceof PdfSource.Changed) {
                 error = ex.getMessage();
             } else {
                 error = "Не удалось распознать страницу " + (next + 1);
@@ -219,7 +240,7 @@ final class PdfTextDocument {
         });
     }
 
-    private static Recognized recognize(PdfOcrSource source, CacheAccess access, int index,
+    private static Recognized recognize(PdfSource source, CacheAccess access, int index,
                                         int leftChars, int leftRanges) throws IOException, InterruptedException {
         source.verify();
         Page page = PdfOcr.recognize(source.file(), index);
@@ -228,7 +249,7 @@ final class PdfTextDocument {
             try {
                 source.verifyForCache(access.fingerprint());
                 access.session().save(index, page);
-            } catch (PdfOcrSource.Changed | InterruptedIOException ex) {
+            } catch (PdfSource.Changed | InterruptedIOException ex) {
                 throw ex;
             } catch (IOException | SecurityException ex) {
                 LOG.log(Level.WARNING, "Не удалось сохранить страницу в кэш OCR", ex);
@@ -265,7 +286,7 @@ final class PdfTextDocument {
 
     private record CacheAccess(String fingerprint, PdfOcrCache.Session session) {}
 
-    private record Loaded(PdfOcrSource source, PdfTextLayer.Document embedded, CacheAccess cacheAccess,
+    private record Loaded(PdfSource source, PdfTextLayer.Document embedded, String fingerprint, CacheAccess cacheAccess,
                           Map<Integer, Page> cached, boolean cacheFailed) {}
 
     private record Recognized(Page page, boolean cacheFailed) {}

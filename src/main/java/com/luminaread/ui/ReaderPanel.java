@@ -5,6 +5,7 @@ import com.luminaread.model.BookContent;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Chapter;
 import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.model.ReaderSettings;
 import com.luminaread.service.BookFileMissingException;
 import com.luminaread.service.DictionaryService;
@@ -274,7 +275,7 @@ public class ReaderPanel extends JPanel {
         JLabel fontLabel = new JLabel("Шрифт:");
         JLabel brightnessLabel = new JLabel("Яркость:");
         brightnessLabel.setLabelFor(brightnessSlider);
-        textControls.addAll(List.of(typographyBtn, autoScrollBtn, ttsBtn, addQuoteBtn, dictBtn,
+        textControls.addAll(List.of(typographyBtn, autoScrollBtn, ttsBtn, dictBtn,
                 fontLabel, fontMinusBtn, fontPlusBtn, searchBar));
         secondaryBar.add(fontLabel);
         secondaryBar.add(fontMinusBtn);
@@ -611,7 +612,7 @@ public class ReaderPanel extends JPanel {
                 int page = position.pdfPage();
                 if (page < 0 && requestedPosition == null) page = book.getPdfPage();
                 if (page < 0) page = position.chapterIndex(); // Scan positions from older versions.
-                openPdfPage(page);
+                openPdfPage(page, position.pdfAnchor());
             } else {
                 if (hasPages) book.setPdfPageView(false);
                 legacyBookmark = position.textOffset() < 0 ? position.bookmarkId() : null;
@@ -632,6 +633,10 @@ public class ReaderPanel extends JPanel {
     }
 
     private void openPdfPage(int page) {
+        openPdfPage(page, null);
+    }
+
+    private void openPdfPage(int page, PdfNoteAnchor note) {
         int count = currentContent.getPdfPageCount();
         int selected = Math.max(0, Math.min(page, count - 1));
         restoreScrollTimer.stop();
@@ -640,6 +645,7 @@ public class ReaderPanel extends JPanel {
         pendingLink = null;
         setPdfView(true);
         pdfViewer.open(Path.of(currentBook.getFilePath()), count, selected);
+        showPdfNotes(note);
         savePdfPage(selected);
         if (isShowing()) pdfViewer.focusPage();
     }
@@ -720,6 +726,11 @@ public class ReaderPanel extends JPanel {
         if (!pdfView || !pdfSuspended) return;
         pdfSuspended = false;
         pdfViewer.open(Path.of(currentBook.getFilePath()), currentContent.getPdfPageCount(), currentBook.getPdfPage());
+        showPdfNotes(null);
+    }
+
+    private void showPdfNotes(PdfNoteAnchor target) {
+        pdfViewer.showNotes(storageService.getHighlights(currentBook.getId()), target);
     }
 
     private void showUnavailableBook(String message) {
@@ -1341,7 +1352,12 @@ public class ReaderPanel extends JPanel {
     }
 
     private void createHighlightFromSelection() {
-        if (currentBook == null || currentContent == null || currentContent.getChapters().isEmpty()) return;
+        if (currentBook == null || currentContent == null) return;
+        if (pdfView) {
+            createPdfQuote();
+            return;
+        }
+        if (currentContent.getChapters().isEmpty()) return;
         Book book = currentBook;
         BookContent content = currentContent;
         int chapter = currentChapterIndex;
@@ -1365,6 +1381,32 @@ public class ReaderPanel extends JPanel {
         }
         if (selected == null || selected.isBlank()) return;
 
+        QuoteOptions options = chooseQuoteOptions();
+        if (options == null) return;
+        Chapter ch = content.getChapters().get(chapter);
+        Highlight quote = new Highlight(book.getId(), book.getTitle(), chapter, ch.getTitle(),
+                selected, options.note(), options.color());
+        if (range != null) quote.setTextRange(range.start(), range.end());
+        saveQuote(quote, content);
+    }
+
+    private void createPdfQuote() {
+        Book book = currentBook;
+        BookContent content = currentContent;
+        try {
+            var selected = pdfViewer.noteSelection();
+            if (selected == null) throw new IllegalArgumentException("Выделите текст на странице PDF.");
+            QuoteOptions options = chooseQuoteOptions();
+            if (options == null) return;
+            Highlight quote = Highlight.forPdf(book.getId(), book.getTitle(), selected.anchor(),
+                    selected.text(), options.note(), options.color());
+            saveQuote(quote, content);
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Заметка PDF", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private QuoteOptions chooseQuoteOptions() {
         JPanel panel = new JPanel(new GridLayout(0, 1, 6, 6));
         panel.setOpaque(false);
         JComboBox<String> colorCombo = new JComboBox<>(new String[]{
@@ -1387,27 +1429,31 @@ public class ReaderPanel extends JPanel {
 
         int res = JOptionPane.showConfirmDialog(this, panel,
                 "Сохранение цитаты и заметки", JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
-        if (res == JOptionPane.OK_OPTION) {
-            String hex = switch (colorCombo.getSelectedIndex()) {
-                case 1 -> "#86EFAC";
-                case 2 -> "#7DD3FC";
-                case 3 -> "#F9A8D4";
-                default -> "#FDE047";
-            };
-            Chapter ch = content.getChapters().get(chapter);
-            Highlight hl = new Highlight(book.getId(), book.getTitle(), chapter, ch.getTitle(),
-                    selected, noteField.getText(), hex);
-            if (range != null) hl.setTextRange(range.start(), range.end());
-            saveQuote(hl, content);
-        }
+        if (res != JOptionPane.OK_OPTION) return null;
+        String hex = switch (colorCombo.getSelectedIndex()) {
+            case 1 -> "#86EFAC";
+            case 2 -> "#7DD3FC";
+            case 3 -> "#F9A8D4";
+            default -> "#FDE047";
+        };
+        return new QuoteOptions(noteField.getText(), hex);
     }
+
+    private record QuoteOptions(String note, String color) {}
 
     void saveQuote(Highlight quote, BookContent content) {
         UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить цитату.",
                 () -> storageService.addHighlight(quote), () -> {
                     if (disposed || closing || !isShowing() || currentContent != content || currentBook == null
-                            || !quote.getBookId().equals(currentBook.getId())
-                            || currentChapterIndex != quote.getChapterIndex()) return;
+                            || !quote.getBookId().equals(currentBook.getId())) return;
+                    if (quote.getPdfAnchor() != null) {
+                        if (pdfView) {
+                            pdfViewer.clearSelection();
+                            showPdfNotes(null);
+                        }
+                        return;
+                    }
+                    if (pdfView || currentChapterIndex != quote.getChapterIndex()) return;
                     if (quote.hasTextRange()) paintSavedQuotes();
                     else renderCurrentViewport();
                 });

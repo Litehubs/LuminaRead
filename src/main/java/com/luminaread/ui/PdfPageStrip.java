@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import com.luminaread.parser.PdfPages;
 import com.luminaread.parser.PdfPages.PageSize;
 import com.luminaread.parser.PdfTextLayer.Box;
+import com.luminaread.service.PdfSource;
 
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -16,7 +17,6 @@ import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.awt.image.BufferedImage;
-import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.List;
@@ -34,6 +34,7 @@ final class PdfPageStrip extends JScrollPane {
     private final IntConsumer onScroll;
     private final Consumer<Boolean> showRetry;
     private final PdfTextTools textTools;
+    private final PdfPageNotes notes;
     private final Canvas canvas = new Canvas();
     private final LatestSwingRequest<List<PageSize>> sizeRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<BufferedImage> renderRequest = new LatestSwingRequest<>();
@@ -41,7 +42,7 @@ final class PdfPageStrip extends JScrollPane {
     private final Map<Integer, BufferedImage> images = new HashMap<>();
     private final BitSet failedPages = new BitSet();
 
-    private Path source;
+    private PdfSource.Session source;
     private int count;
     private int page;
     private List<PageSize> sizes = List.of();
@@ -56,11 +57,12 @@ final class PdfPageStrip extends JScrollPane {
     private boolean sizeFailed;
     private Anchor pendingMatch;
 
-    PdfPageStrip(IntConsumer onScroll, Consumer<Boolean> showRetry, PdfTextTools textTools) {
+    PdfPageStrip(IntConsumer onScroll, Consumer<Boolean> showRetry, PdfTextTools textTools, PdfPageNotes notes) {
         super(VERTICAL_SCROLLBAR_ALWAYS, HORIZONTAL_SCROLLBAR_AS_NEEDED);
         this.onScroll = onScroll;
         this.showRetry = showRetry;
         this.textTools = textTools;
+        this.notes = notes;
         getAccessibleContext().setAccessibleName("Область непрерывного просмотра PDF");
         setViewportView(canvas);
         canvas.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
@@ -83,9 +85,9 @@ final class PdfPageStrip extends JScrollPane {
         return canvas;
     }
 
-    void open(Path path, int pages, int initialPage) {
+    void open(PdfSource.Session file, int pages, int initialPage) {
         close();
-        source = path;
+        source = file;
         count = pages;
         page = initialPage;
         loadSizes();
@@ -170,12 +172,12 @@ final class PdfPageStrip extends JScrollPane {
     }
 
     private void loadSizes() {
-        Path file = source;
+        PdfSource.Session file = source;
         int pages = count;
         sizeFailed = false;
         showRetry.accept(false);
         canvas.repaint();
-        sizeRequest.start(() -> PdfPages.sizes(file, pages), result -> {
+        sizeRequest.start(() -> file.sizes(pages), result -> {
             sizes = result;
             relayout();
         }, error -> {
@@ -291,9 +293,9 @@ final class PdfPageStrip extends JScrollPane {
         int next = nextPage(first, last);
         if (next < 0) return;
         int edge = Math.min(PdfPages.MAX_EDGE, (int) Math.sqrt(PIXEL_BUDGET / (last - first + 1)));
-        Path file = source;
+        PdfSource.Session file = source;
         rendering = next;
-        renderRequest.start(() -> PdfPages.render(file, next, edge), image -> {
+        renderRequest.start(() -> file.render(next, edge), image -> {
             images.put(next, image);
             renderFinished();
         }, error -> {
@@ -348,6 +350,7 @@ final class PdfPageStrip extends JScrollPane {
                 BufferedImage image = images.get(index);
                 if (image != null) {
                     new PdfPageIcon(image, bounds.width, bounds.height).paintIcon(this, graphics, bounds.x, bounds.y);
+                    notes.paint(graphics, index, bounds);
                     textTools.paintHighlights(graphics, index, bounds);
                 } else {
                     graphics.setColor(Color.WHITE);
