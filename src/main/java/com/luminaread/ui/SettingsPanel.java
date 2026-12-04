@@ -79,12 +79,23 @@ public class SettingsPanel extends JPanel {
                          Consumer<ThemePalette> onThemeChangedGlobal,
                          Runnable onSettingsUpdated,
                          Consumer<Book> onOpenDownloadedBook) {
+        this(storageService, catalogService, ttsService, onThemeChangedGlobal, onSettingsUpdated,
+                onOpenDownloadedBook, () -> {});
+    }
+
+    SettingsPanel(LibraryStorageService storageService,
+                  OnlineCatalogService catalogService,
+                  ITtsService ttsService,
+                  Consumer<ThemePalette> onThemeChangedGlobal,
+                  Runnable onSettingsUpdated,
+                  Consumer<Book> onOpenDownloadedBook,
+                  Runnable onLibraryMerged) {
         this.storageService = storageService;
         this.ttsService = ttsService;
         this.onThemeChangedGlobal = onThemeChangedGlobal;
         this.onSettingsUpdated = onSettingsUpdated;
         this.downloads = new DownloadsSection(catalogService, storageService, onOpenDownloadedBook);
-        this.backups = new BackupSection(storageService);
+        this.backups = new BackupSection(storageService, onLibraryMerged);
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));
