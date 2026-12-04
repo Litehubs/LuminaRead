@@ -4,33 +4,49 @@
 
 ## Установка и запуск
 
-Выберите пакет для своей системы в разделе **Assets**. Пакеты EXE, DEB и DMG включают Java. [Скачать LuminaRead](https://github.com/Litehubs/LuminaRead/releases/latest)
+**Текущий публичный релиз — 2.1.0.** Выберите файл для своей системы. [Страница релиза](https://github.com/Litehubs/LuminaRead/releases/tag/v2.1.0)
 
-| Система | Файл | Установка |
+| Система | Скачать | Запуск |
 | --- | --- | --- |
-| macOS на Apple Silicon | `LuminaRead-…-macos-arm64.dmg` | Откройте образ, перетащите **LuminaRead** в «Программы» и запустите его из этой папки в Finder. |
-| macOS на Intel | `LuminaRead-…-macos-x64.dmg` | Откройте образ, перетащите **LuminaRead** в «Программы» и запустите его из этой папки в Finder. |
-| Windows x64 | `LuminaRead-…-windows-x64.exe` | Откройте установщик, затем запустите **LuminaRead** из меню «Пуск». |
-| Ubuntu / Debian amd64 | `LuminaRead-…-linux-amd64.deb` | Откройте пакет через установщик приложений или выполните `sudo apt install ./имя-файла.deb`, подставив скачанное имя. Затем откройте **LuminaRead** из меню приложений. |
+| macOS на Apple Silicon или Intel | [LuminaRead.jar](https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/LuminaRead.jar) | Установите Java 17 или новее и запустите JAR через Терминал по шагам ниже. |
+| Windows x64 | [LuminaRead-2.1.0-windows-x64.exe](https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/LuminaRead-2.1.0-windows-x64.exe) | Откройте установщик. После установки запустите **LuminaRead** из меню «Пуск». |
+| Ubuntu / Debian amd64 | [LuminaRead-2.1.0-linux-amd64.deb](https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/LuminaRead-2.1.0-linux-amd64.deb) | Откройте файл в установщике пакетов. Затем запустите **LuminaRead** из меню приложений. |
 
-Пакет Linux проверяется на Ubuntu 22.04 и Debian 12. Пакеты macOS проверяются на macOS 15 для обеих архитектур. Скачивайте их со страницы проекта и сверяйте SHA-256 с `SHA256SUMS` из того же релиза. На Windows неподписанный установщик может вызвать предупреждение SmartScreen. На macOS Gatekeeper может заблокировать первый запуск сборки без нотарификации Apple. [О SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation) · [О Gatekeeper](https://support.apple.com/en-us/102445)
+Пакеты EXE и DEB уже включают Java. На Windows установщик может вызвать предупреждение SmartScreen. Контрольные суммы файлов опубликованы в `SHA256SUMS` на странице релиза. [О SmartScreen](https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation)
+
+### macOS
+
+1. Установите Java 17 или новее. Для Mac с чипом Apple выберите **AArch64**, для Mac с процессором Intel — **x64**. Тип процессора указан в меню  → «Об этом Mac». [Загрузки Temurin](https://adoptium.net/temurin/releases/)
+2. Сохраните `LuminaRead.jar` в папку «Загрузки». [Скачать JAR версии 2.1.0](https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/LuminaRead.jar)
+3. Откройте **Терминал** через Spotlight (`⌘Пробел`) и выполните команды по очереди. `java -version` должна показать версию 17 или новее.
+
+   ```sh
+   cd "$HOME/Downloads"
+   java -version
+   java -jar LuminaRead.jar
+   ```
+
+Если JAR сохранён в другой папке, введите `java -jar ` с пробелом в конце, перетащите файл из Finder в окно Терминала и нажмите Enter. При запуске JAR окно читалки откроется сразу. Значок в папке «Программы» появляется при установке приложения из DMG, когда такой пакет есть в выбранном релизе.
+
+### Ubuntu / Debian через терминал
+
+Откройте терминал в папке со скачанным DEB и выполните команду.
+
+```sh
+sudo apt install ./LuminaRead-2.1.0-linux-amd64.deb
+```
+
+После установки откройте **LuminaRead** из меню приложений.
 
 ### Обновление
 
-Закройте LuminaRead и скачайте пакет новой версии. На Windows запустите EXE, на Linux установите новый DEB, на macOS замените `LuminaRead.app` в папке «Программы» копией из нового DMG. Приложение откроет прежнюю библиотеку с настройками и прогрессом того же пользователя. Это работает и при переходе с JAR на DMG. Для переноса между компьютерами или учётными записями используйте резервную копию из раздела «Настройки и загрузки».
+Закройте LuminaRead и скачайте файл новой версии. На Windows запустите новый EXE, на Ubuntu или Debian установите новый DEB. Если запускаете JAR, замените его скачанным файлом. Если в выбранном релизе есть DMG для вашей модели Mac, перетащите `LuminaRead.app` из образа в «Программы» и выберите «Заменить», если там уже есть приложение.
 
-### Запуск JAR
-
-Если в выбранном релизе нет пакета для вашей системы, используйте JAR. Например, для macOS в версии 2.1.0 доступен JAR.
-
-Установите Java 17 или новее и скачайте `LuminaRead.jar` из раздела **Assets** на странице релиза. Откройте терминал в папке со скачанным файлом и запустите приложение. [Установка Java](https://adoptium.net/installation) · [Скачать LuminaRead](https://github.com/Litehubs/LuminaRead/releases/latest)
-
-```text
-java -version
-java -jar LuminaRead.jar
-```
+При запуске из той же учётной записи LuminaRead подхватит прежнюю библиотеку, настройки и прогресс. Для переноса на другой компьютер воспользуйтесь резервной копией из раздела «Настройки и загрузки».
 
 ### PDF и озвучка
+
+Возможности ниже описывают текущую ветку `main`. Набор функций конкретной версии указан в описании её релиза. [Релизы LuminaRead](https://github.com/Litehubs/LuminaRead/releases)
 
 - PDF-сканы открываются в просмотрщике страниц на macOS, Windows и Linux. Включите «Вертикальную прокрутку», чтобы читать страницы подряд колесом мыши или трекпадом. Листайте стрелками, выбирайте миниатюру или введите номер страницы и нажмите Enter. Кнопки с лупой меняют масштаб, сохраняя видимую область страницы. Позиция и закладки сохраняются по номеру страницы.
 - «Найти в PDF» или Ctrl+F (⌘F на Mac) ищет слова и фразы прямо на страницах. Текст можно выделить мышью и скопировать. Для страниц без текстового слоя выберите «Распознать скан» в панели поиска. Распознавание выполняется на компьютере, а результаты становятся доступны по мере обработки страниц.
