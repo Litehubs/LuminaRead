@@ -139,7 +139,8 @@ public class MainWindow extends JFrame {
                 book -> {
                     libraryPanel.refreshBooksGrid();
                     openBookInReader(book);
-                }
+                },
+                () -> refreshLibraryView(currentView)
         );
 
         mangaPanel = new MangaPanel(sidebarVisible -> {
@@ -311,13 +312,8 @@ public class MainWindow extends JFrame {
             readerPanel.stopActiveFeatures();
         }
         this.currentView = viewKey;
-        if (VIEW_CONTINUE.equals(viewKey)) {
-            continuePanel.refresh(storageService.getAllBooks(), mangaPanel.recentReading(), ranobePanel.recentReading());
-        } else if (VIEW_LIBRARY.equals(viewKey)) {
-            libraryPanel.refreshBooksGrid();
-        } else if (VIEW_STATS.equals(viewKey)) {
-            statsAndNotesPanel.refreshData();
-        } else if (VIEW_SETTINGS.equals(viewKey)) {
+        refreshLibraryView(viewKey);
+        if (VIEW_SETTINGS.equals(viewKey)) {
             settingsPanel.refreshDownloadsSection();
         } else if (loadCatalog && VIEW_MANGA.equals(viewKey)) {
             mangaPanel.openCatalog();
@@ -331,6 +327,15 @@ public class MainWindow extends JFrame {
         hover.refreshSoon();
         pendingFocusView = keepSidebarFocus ? null : viewKey;
         if (pendingFocusView != null) SwingUtilities.invokeLater(this::focusCurrentView);
+    }
+
+    private void refreshLibraryView(String viewKey) {
+        switch (viewKey) {
+            case VIEW_CONTINUE -> continuePanel.refresh(storageService.getAllBooks(), mangaPanel.recentReading(),
+                    ranobePanel.recentReading());
+            case VIEW_LIBRARY -> libraryPanel.refreshBooksGrid();
+            case VIEW_STATS -> statsAndNotesPanel.refreshData();
+        }
     }
 
     private void focusCurrentView() {

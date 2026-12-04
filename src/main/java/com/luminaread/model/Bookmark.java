@@ -39,8 +39,12 @@ public class Bookmark implements Serializable {
     }
 
     public Bookmark(Bookmark source) {
+        this(source, source.bookId);
+    }
+
+    public Bookmark(Bookmark source, String targetBookId) {
         id = source.id;
-        bookId = source.bookId;
+        bookId = targetBookId;
         bookTitle = source.bookTitle;
         chapterIndex = source.chapterIndex;
         chapterTitle = source.chapterTitle;

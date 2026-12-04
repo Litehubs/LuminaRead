@@ -210,6 +210,7 @@ public final class DesktopSmoke {
             }, "continue reading at saved page");
             Path archive = profile.resolve("desktop-check.zip");
             verifyBackupDialog(windows[0], storage, archive);
+            String mergedBookId = verifyMergeDialog(windows[0], storage, profile);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
             String textPdfId = verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"));
@@ -221,6 +222,9 @@ public final class DesktopSmoke {
             require(reopened.getAllBooks().stream().anyMatch(b -> b.getId().equals(book.getId())
                     && b.getCurrentPageInChapter() == 0 && Path.of(b.getFilePath()).equals(relocated)),
                     "Restart lost the quote's page or relocated path");
+            Book mergedBook = reopened.findBook(mergedBookId);
+            require(mergedBook != null && Files.isRegularFile(Path.of(mergedBook.getFilePath())),
+                    "Restart lost the merged book or its file");
             verifyRestoredPdfNote(reopened, textPdfId);
             verifyRestoredPdf(reopened, pdfId);
             if (ocrId != null) verifyRestoredOcr(reopened, ocrId);
@@ -1139,6 +1143,8 @@ public final class DesktopSmoke {
         onEdt(() -> button(dialog("Восстановление библиотеки"), "Восстановить при запуске").doClick());
         await(() -> storage.restoreStatus().pending() && availableButton(section, "Выбрать другой архив")
                 && availableButton(section, "Отменить восстановление"), "show scheduled restoration controls");
+        onEdt(() -> require(!button(section, "Объединить с архивом").isEnabled(),
+                "Merge is available with a scheduled restoration"));
 
         previewBackup(section, "Выбрать другой архив", archive);
         onEdt(() -> {
@@ -1152,7 +1158,8 @@ public final class DesktopSmoke {
         SwingUtilities.invokeLater(() -> button(section, "Отменить восстановление").doClick());
         await(() -> dialog("Отмена восстановления") != null, "confirm cancellation of a scheduled restoration");
         onEdt(() -> find(dialog("Отмена восстановления"), JOptionPane.class).setValue(JOptionPane.YES_OPTION));
-        await(() -> !storage.restoreStatus().pending() && availableButton(section, "Восстановить из архива"),
+        await(() -> !storage.restoreStatus().pending() && availableButton(section, "Восстановить из архива")
+                        && availableButton(section, "Объединить с архивом"),
                 "cancel scheduled restoration");
         require(Files.isRegularFile(archive), "Cancel removed the backup archive");
     }
@@ -1162,6 +1169,62 @@ public final class DesktopSmoke {
         await(() -> dialog("Выберите резервную копию LuminaRead") != null, "choose a backup to restore");
         onEdt(() -> approveFile("Выберите резервную копию LuminaRead", archive));
         await(() -> dialog("Восстановление библиотеки") != null, "preview restoration");
+    }
+
+    private static String verifyMergeDialog(MainWindow window, LibraryStorageService storage, Path profile)
+            throws Exception {
+        int localBooks = storage.getAllBooks().size();
+        Path file = Files.writeString(profile.resolve("Book from archive.txt"), "This book is present only in the archive.");
+        Book incoming = storage.importBookFile(file.toFile(), false);
+        Path archive = profile.resolve("desktop-merge.zip");
+        new LibraryBackup(storage).exportTo(archive, true);
+        storage.removeBook(incoming, false);
+        Files.delete(file);
+
+        var shelf = find(window, LibraryPanel.class);
+        var search = find(shelf, JTextField.class);
+        String[] previousSearch = new String[1];
+        onEdt(() -> {
+            previousSearch[0] = search.getText();
+            search.setText("");
+        });
+        var section = find(window, BackupSection.class);
+        previewMerge(section, archive);
+        onEdt(() -> {
+            var preview = dialog("Объединение библиотек");
+            var details = find(preview, JTextArea.class);
+            require(details != null && details.getText().contains("Новые книги: 1. Дубликаты книг: " + localBooks + ".")
+                    && details.getText().contains("Уже в библиотеке"), "Incorrect merge preview");
+            button(preview, "Отмена").doClick();
+        });
+        await(() -> dialog("Объединение библиотек") == null, "cancel merge preview");
+        require(storage.findBook(incoming.getId()) == null, "Cancelling the preview imported a book");
+
+        previewMerge(section, archive);
+        // Keep the worker from merging until the shelf is visible.
+        synchronized (storage) {
+            onEdt(() -> button(dialog("Объединение библиотек"), "Объединить").doClick());
+            await(() -> !button(section, "Объединить с архивом").isEnabled(), "start the merge worker");
+            onEdt(() -> button(window, "Моя библиотека").doClick());
+            await(shelf::isShowing, "navigate to the shelf during the merge");
+            require(storage.findBook(incoming.getId()) == null, "The merge finished before navigation");
+        }
+        await(() -> {
+            var info = find(shelf, JButton.class, "О книге «" + incoming.getTitle() + "»");
+            return info != null && info.isShowing();
+        }, "show the merged book on the already open shelf");
+        require(storage.getAllBooks().size() == localBooks + 1 && !storage.restoreStatus().pending(),
+                "Merge duplicated books or scheduled a restoration");
+        onEdt(() -> search.setText(previousSearch[0]));
+        return incoming.getId();
+    }
+
+    private static void previewMerge(BackupSection section, Path archive) throws Exception {
+        String title = "Выберите архив для объединения библиотек";
+        SwingUtilities.invokeLater(() -> button(section, "Объединить с архивом").doClick());
+        await(() -> dialog(title) != null, "choose a backup to merge");
+        onEdt(() -> approveFile(title, archive));
+        await(() -> dialog("Объединение библиотек") != null, "preview the merge");
     }
 
     private static void verifyFailedBackupRecovery(LibraryStorageService storage, Path profile, Path archive,

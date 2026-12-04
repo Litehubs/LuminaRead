@@ -62,8 +62,12 @@ public class Highlight implements Serializable {
     }
 
     public Highlight(Highlight source) {
+        this(source, source.bookId);
+    }
+
+    public Highlight(Highlight source, String targetBookId) {
         id = source.id;
-        bookId = source.bookId;
+        bookId = targetBookId;
         bookTitle = source.bookTitle;
         chapterIndex = source.chapterIndex;
         chapterTitle = source.chapterTitle;

@@ -313,6 +313,109 @@ public class LibraryStorageService {
         return copy;
     }
 
+    synchronized LibraryMerge.Plan planMerge(PersistentState incoming, Set<String> files,
+                                               Map<String, LibraryMerge.FileCheck> checks,
+                                               BooleanSupplier cancelled) throws IOException {
+        if (restoreStatus.pending()) throw pendingMerge();
+        return LibraryMerge.plan(state, incoming, files, checks, cancelled);
+    }
+
+    static void verifyMerge(LibraryMerge.Plan plan, LibraryMerge.Changes confirmed) throws IOException {
+        if (!plan.changes().equals(confirmed)) {
+            throw new IOException("Библиотека изменилась. Проверьте предпросмотр повторно.");
+        }
+    }
+
+    synchronized void applyMerge(PersistentState incoming, Set<String> files, LibraryMerge.Changes confirmed,
+                                  Map<String, LibraryMerge.FileCheck> checks, Map<String, Path> paths,
+                                  BooleanSupplier cancelled) throws IOException {
+        synchronized (restoreLock) {
+            if (pendingRestoreAttributes() != null || restoreStatus.pending()) throw pendingMerge();
+            var plan = LibraryMerge.plan(state, incoming, files, checks, cancelled);
+            verifyMerge(plan, confirmed);
+            LibraryBackup.checkCancelled(cancelled);
+            var summary = confirmed.summary();
+            if (summary.addedBooks() == 0 && summary.addedBookmarks() == 0 && summary.addedQuotes() == 0
+                    && summary.addedCollections() == 0 && summary.updatedCollections() == 0
+                    && summary.recoveredFiles() == 0) return;
+            checkRecoveryPaths(plan, checks);
+
+            var merged = copyCatalog(new ReaderSettings(state.settings));
+            int firstAdded = merged.books.size();
+            plan.addTo(merged, paths);
+            merged.settingsEmbeddedAuthoritative = true;
+
+            // A book that was previously removed may still have a checkpoint in the old journal.
+            if (!plan.books().isEmpty()) {
+                for (Book book : plan.books()) progress.remove(book.getId());
+                try {
+                    progress.flush();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    var failure = new InterruptedIOException("Объединение отменено.");
+                    failure.initCause(ex);
+                    throw failure;
+                } catch (UncheckedIOException ex) {
+                    throw new IOException("Не удалось подготовить записи прогресса.", ex);
+                }
+            }
+
+            writeMergedCatalog(merged, cancelled);
+            var importedBooks = merged.books.subList(firstAdded, merged.books.size());
+            // Open readers keep the live Book and ReaderSettings instances.
+            for (Book book : state.books) {
+                if (confirmed.recoveries().containsKey(book.getId())) {
+                    book.setFilePath(paths.get(book.getId()).toString());
+                    parsedBookCache.remove(book.getId());
+                }
+            }
+            state.books.addAll(importedBooks);
+            state.bookmarks = merged.bookmarks;
+            state.highlights = merged.highlights;
+            state.collections = merged.collections;
+            state.settingsEmbeddedAuthoritative = true;
+            synchronized (progress) {
+                for (Book book : importedBooks) {
+                    checkpoints.put(book.getId(), ProgressStore.Position.from(book));
+                    bookIds.add(book.getId());
+                }
+            }
+            publishShelf();
+        }
+    }
+
+    private static void checkRecoveryPaths(LibraryMerge.Plan plan, Map<String, LibraryMerge.FileCheck> checks)
+            throws IOException {
+        for (String id : plan.changes().recoveries().values()) {
+            if (!Files.notExists(Path.of(checks.get(id).localPath()))) {
+                throw new IOException("Расположение книги изменилось. Проверьте предпросмотр повторно.");
+            }
+        }
+    }
+
+    private void writeMergedCatalog(PersistentState merged, BooleanSupplier cancelled) throws IOException {
+        LibraryBackup.validate(merged);
+        Path staged = Files.createTempFile(dataDir, ".merge-", ".bin");
+        try {
+            writeCatalog(staged, merged, cancelled);
+            // Verify that the combined catalog fits the same deserialization limits used at startup.
+            readBackupState(staged, cancelled);
+            LibraryBackup.checkCancelled(cancelled);
+            Files.move(staged, stateFile, ATOMIC_MOVE, REPLACE_EXISTING);
+        } catch (IOException | RuntimeException ex) {
+            try {
+                Files.deleteIfExists(staged);
+            } catch (IOException | RuntimeException cleanup) {
+                ex.addSuppressed(cleanup);
+            }
+            throw ex;
+        }
+    }
+
+    private static IOException pendingMerge() {
+        return new IOException("Перед объединением завершите или отмените запланированное восстановление.");
+    }
+
     void stageRestore(PersistentState restored, boolean replace, RestoreStatus expected, BooleanSupplier cancelled)
             throws IOException {
         synchronized (restoreLock) {

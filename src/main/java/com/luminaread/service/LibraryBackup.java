@@ -11,13 +11,19 @@ import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.NoSuchFileException;
+import java.security.DigestInputStream;
+import java.util.HexFormat;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
@@ -50,6 +56,196 @@ public final class LibraryBackup {
     public record Preview(Summary summary, long catalogCrc, Map<String, Long> files) {
         public Preview {
             files = Map.copyOf(files);
+        }
+    }
+
+    public record MergeSummary(int addedBooks, int duplicates, int skippedBooks, int missingFiles,
+                               int addedBookmarks, int addedQuotes, int addedCollections, int updatedCollections,
+                               int skippedNotes, int recoveredFiles) {}
+
+    public static final class MergePreview {
+        private final FileVersion version;
+        private final Preview archive;
+        private final LibraryMerge.Changes changes;
+
+        private MergePreview(FileVersion version, Preview archive, LibraryMerge.Changes changes) {
+            this.version = version;
+            this.archive = archive;
+            this.changes = changes;
+        }
+
+        public MergeSummary summary() { return changes.summary(); }
+        public List<String> issues() { return changes.issues(); }
+    }
+
+    private record FileVersion(Path path, long size, FileTime modified, Object fileKey) {
+        static FileVersion read(Path source) throws IOException {
+            Path path = source.toRealPath();
+            var attributes = Files.readAttributes(path, BasicFileAttributes.class);
+            return new FileVersion(path, attributes.size(), attributes.lastModifiedTime(), attributes.fileKey());
+        }
+
+        boolean matches(Path source) throws IOException {
+            return equals(read(source));
+        }
+    }
+
+    public MergePreview inspectMerge(Path backup, BooleanSupplier cancelled) throws IOException {
+        var version = FileVersion.read(backup);
+        try (var zip = open(version.path())) {
+            var contents = read(zip, cancelled);
+            var checks = checkDuplicates(zip, contents, cancelled);
+            var plan = library.planMerge(contents.catalog(), contents.preview().files().keySet(), checks.matches(),
+                    cancelled);
+            if (!version.matches(backup)) throw changedArchive();
+            return new MergePreview(version, contents.preview(), plan.changes());
+        }
+    }
+
+    public MergeSummary merge(Path backup, MergePreview confirmed, BooleanSupplier cancelled) throws IOException {
+        Objects.requireNonNull(confirmed);
+        checkCancelled(cancelled);
+        if (!confirmed.version.matches(backup)) throw changedArchive();
+        Path root = null;
+        try {
+            Contents contents;
+            DuplicateFiles checks;
+            Map<String, Path> paths = Map.of();
+            try (var zip = open(confirmed.version.path())) {
+                contents = read(zip, cancelled);
+                if (!confirmed.archive.equals(contents.preview())) throw changedArchive();
+                checks = checkDuplicates(zip, contents, cancelled);
+                var plan = library.planMerge(contents.catalog(), contents.preview().files().keySet(), checks.matches(),
+                        cancelled);
+                LibraryStorageService.verifyMerge(plan, confirmed.changes);
+                var recoveries = plan.changes().recoveries();
+                if (!plan.books().isEmpty() || !recoveries.isEmpty()) {
+                    root = Files.createTempDirectory(library.getBooksDir(), "Imported-");
+                    var copies = new ArrayList<>(plan.books());
+                    var recoveredIds = Set.copyOf(recoveries.values());
+                    for (Book book : contents.catalog().books) {
+                        if (recoveredIds.contains(book.getId())) copies.add(book);
+                    }
+                    paths = restorePaths(zip, copies, root, Map.of(), cancelled);
+                    for (var recovery : recoveries.entrySet()) {
+                        if (!recovery.getKey().equals(recovery.getValue())) {
+                            paths.put(recovery.getKey(), paths.remove(recovery.getValue()));
+                        }
+                    }
+                }
+            }
+            if (!confirmed.version.matches(backup)) throw changedArchive();
+            checks.verifyLocalFiles(cancelled);
+            library.applyMerge(contents.catalog(), contents.preview().files().keySet(), confirmed.changes,
+                    checks.matches(), paths, cancelled);
+            return confirmed.summary();
+        } catch (IOException | RuntimeException ex) {
+            cleanup(root, ex);
+            throw ex;
+        }
+    }
+
+    private DuplicateFiles checkDuplicates(ZipFile zip, Contents contents, BooleanSupplier cancelled)
+            throws IOException {
+        var incoming = contents.catalog();
+        var candidates = library.planMerge(incoming, contents.preview().files().keySet(), Map.of(), cancelled);
+        if (candidates.changes().summary().duplicates() == 0) return new DuplicateFiles(Map.of(), List.of());
+        var newIds = new HashSet<String>();
+        for (Book book : candidates.books()) newIds.add(book.getId());
+        var localBooks = new HashMap<String, Book>();
+        for (Book book : library.getAllBooks()) localBooks.put(book.getId(), book);
+        var localFiles = new HashMap<String, LocalFile>();
+        var checks = new HashMap<String, LibraryMerge.FileCheck>();
+        for (Book book : incoming.books) {
+            checkCancelled(cancelled);
+            String target = candidates.changes().destinations().get(book.getId());
+            if (target == null || newIds.contains(book.getId())) continue;
+            Book local = localBooks.get(target);
+            if (local == null) throw new IOException("Библиотека изменилась. Проверьте предпросмотр повторно.");
+            LocalFile file = localFiles.get(target);
+            if (file == null) {
+                file = readLocalBook(local.getFilePath(), cancelled);
+                localFiles.put(target, file);
+            }
+            String localExpected = LibraryMerge.fingerprint(local);
+            String incomingExpected = LibraryMerge.fingerprint(book);
+            var entry = zip.getEntry(BOOKS + book.getId());
+            String archived = entry == null ? null : hashEntry(zip, entry, cancelled);
+            boolean conflict = file.unavailable()
+                    || differs(file.hash(), localExpected) || differs(file.hash(), incomingExpected)
+                    || differs(archived, localExpected) || differs(archived, incomingExpected)
+                    || differs(file.hash(), archived);
+            checks.put(book.getId(), new LibraryMerge.FileCheck(target, file.path(), conflict,
+                    !conflict && file.missing() && entry != null));
+        }
+        return new DuplicateFiles(checks, List.copyOf(localFiles.values()));
+    }
+
+    private record DuplicateFiles(Map<String, LibraryMerge.FileCheck> matches, List<LocalFile> localFiles) {
+        void verifyLocalFiles(BooleanSupplier cancelled) throws IOException {
+            for (LocalFile file : localFiles) {
+                checkCancelled(cancelled);
+                if (file.version() != null && !file.version().matches(Path.of(file.path()))) {
+                    throw new IOException("Файл книги изменился. Проверьте предпросмотр повторно.");
+                }
+            }
+        }
+    }
+
+    private record LocalFile(String path, FileVersion version, String hash, boolean missing) {
+        boolean unavailable() { return hash == null && !missing; }
+    }
+
+    private static LocalFile readLocalBook(String location, BooleanSupplier cancelled) throws IOException {
+        Path path = Path.of(location);
+        try {
+            var version = FileVersion.read(path);
+            if (!Files.isRegularFile(version.path()) || version.size() == 0 || version.size() > BOOK_LIMIT) {
+                return new LocalFile(location, null, null, false);
+            }
+            var digest = BookFingerprint.sha256();
+            try (var input = new DigestInputStream(Files.newInputStream(version.path()), digest)) {
+                if (transfer(input, OutputStream.nullOutputStream(), version.size(), cancelled) != version.size()) {
+                    throw new IOException("Размер файла книги изменился.");
+                }
+            }
+            if (!version.matches(path)) throw new IOException("Файл книги изменился.");
+            return new LocalFile(location, version, HexFormat.of().formatHex(digest.digest()), false);
+        } catch (InterruptedIOException ex) {
+            throw ex;
+        } catch (NoSuchFileException ex) {
+            return new LocalFile(location, null, null, true);
+        } catch (IOException | SecurityException ex) {
+            return new LocalFile(location, null, null, false);
+        }
+    }
+
+    private static String hashEntry(ZipFile zip, ZipEntry entry, BooleanSupplier cancelled) throws IOException {
+        var digest = BookFingerprint.sha256();
+        try (var checked = new CheckedInputStream(zip.getInputStream(entry), new CRC32());
+             var input = new DigestInputStream(checked, digest)) {
+            long size = transfer(input, OutputStream.nullOutputStream(), entry.getSize(), cancelled);
+            if (size != entry.getSize() || checked.getChecksum().getValue() != entry.getCrc()) {
+                throw new IOException("Запись архива повреждена.");
+            }
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static boolean differs(String first, String second) {
+        return first != null && second != null && !first.equals(second);
+    }
+
+    private static IOException changedArchive() {
+        return new IOException("Архив изменился. Откройте его снова для проверки.");
+    }
+
+    private static void cleanup(Path root, Exception failure) {
+        if (root == null) return;
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+        } catch (IOException | RuntimeException cleanup) {
+            failure.addSuppressed(cleanup);
         }
     }
 
@@ -142,7 +338,7 @@ public final class LibraryBackup {
             try (var zip = open(backup)) {
                 Contents contents = read(zip, cancelled);
                 if (!contents.preview().equals(confirmed)) {
-                    throw new IOException("Архив изменился. Откройте его снова для проверки.");
+                    throw changedArchive();
                 }
                 catalog = contents.catalog();
                 root = Files.createTempDirectory(library.getBooksDir(), "Recovered-");
@@ -150,13 +346,7 @@ public final class LibraryBackup {
             }
             library.stageRestore(catalog, replace, expected, cancelled);
         } catch (IOException | RuntimeException ex) {
-            if (root != null) {
-                try (var paths = Files.walk(root)) {
-                    for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
-                } catch (IOException | RuntimeException cleanup) {
-                    ex.addSuppressed(cleanup);
-                }
-            }
+            cleanup(root, ex);
             throw ex;
         }
     }
@@ -213,8 +403,16 @@ public final class LibraryBackup {
             throws IOException {
         Map<String, String> currentPaths = new HashMap<>();
         for (Book book : library.getAllBooks()) currentPaths.put(book.getId(), book.getFilePath());
+        var paths = restorePaths(zip, catalog.books, root, currentPaths, cancelled);
+        for (Book book : catalog.books) book.setFilePath(paths.get(book.getId()).toString());
+    }
+
+    private static Map<String, Path> restorePaths(ZipFile zip, List<Book> books, Path root,
+                                                  Map<String, String> currentPaths, BooleanSupplier cancelled)
+            throws IOException {
+        var paths = new HashMap<String, Path>();
         long remaining = ARCHIVE_LIMIT - zip.getEntry(CATALOG).getSize();
-        for (Book book : catalog.books) {
+        for (Book book : books) {
             checkCancelled(cancelled);
             var entry = zip.getEntry(BOOKS + book.getId());
             Path target = root.resolve(book.getId()).resolve(portableName(book.getFilePath()));
@@ -224,11 +422,11 @@ public final class LibraryBackup {
                 Files.createFile(target);
                 remaining -= extract(zip, entry, target, Math.min(BOOK_LIMIT, remaining), cancelled);
             } else if (current != null && Files.isRegularFile(Path.of(current))) {
-                book.setFilePath(current);
-                continue;
+                target = Path.of(current);
             }
-            book.setFilePath(target.toString());
+            paths.put(book.getId(), target);
         }
+        return paths;
     }
 
     private static String portableName(String source) {
