@@ -14,7 +14,8 @@ final class ReaderMarkupDecorator {
     static String decorate(String html, List<Highlight> highlights, int chapterIndex) {
         String result = html;
         for (Highlight highlight : highlights) {
-            if (highlight.hasTextRange() || highlight.getChapterIndex() != chapterIndex || highlight.getSelectedText().length() < 4) continue;
+            if (highlight.getPdfAnchor() != null || highlight.hasTextRange() || highlight.getChapterIndex() != chapterIndex
+                    || highlight.getSelectedText().length() < 4) continue;
             String color = highlight.getColorHex();
             String textColor = ThemePalette.toHex(UiColors.contrastingText(Color.decode(color)));
             result = decorateText(result, HtmlSanitizer.escapeHtml(highlight.getSelectedText()),

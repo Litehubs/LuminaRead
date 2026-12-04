@@ -278,6 +278,9 @@ public final class LibraryBackup {
                 if (!ProgressStore.validId(quote.getId()) || !ProgressStore.validId(quote.getBookId())) {
                     throw new IOException("Некорректная цитата в архиве.");
                 }
+                if (quote.getPdfAnchor() != null && !ids.contains(quote.getBookId())) {
+                    throw new IOException("В архиве есть заметка PDF без книги в каталоге.");
+                }
             }
         } catch (ClassCastException | NullPointerException ex) {
             throw new IOException("Некорректные данные библиотеки в архиве.", ex);

@@ -9,6 +9,7 @@ import com.luminaread.model.BookContent;
 import com.luminaread.model.Bookmark;
 import com.luminaread.model.Chapter;
 import com.luminaread.model.Highlight;
+import com.luminaread.model.PdfNoteAnchor;
 import com.luminaread.model.ReaderSettings;
 import com.luminaread.parser.BookParserRegistry;
 import com.luminaread.util.AtomicFile;
@@ -63,6 +64,7 @@ public class LibraryStorageService {
     private static final int MAX_STATE_ENTRIES = 1_000_000;
     private static final Set<Class<?>> STATE_CLASSES = Set.of(
             PersistentState.class, Book.class, BookCollection.class, Bookmark.class, Highlight.class, ReaderSettings.class,
+            PdfNoteAnchor.class,
             ReaderDisplayConfig.class, OpdsCatalogConfig.class, ReaderDisplayConfig.TextAlignment.class,
             ReaderDisplayConfig.ReadingMode.class, ReaderSettings.TextAlignment.class,
             ReaderSettings.ReadingMode.class, ArrayList.class, String.class, Enum.class
@@ -76,6 +78,7 @@ public class LibraryStorageService {
         if (type == null) return ObjectInputFilter.Status.UNDECIDED;
         if (type == byte[].class && input.arrayLength() <= MAX_COVER_BYTES
                 || type == Object[].class && input.arrayLength() <= MAX_STATE_ENTRIES
+                || type == double[].class && input.arrayLength() <= 4L * PdfNoteAnchor.MAX_BOXES
                 || STATE_CLASSES.contains(type)) {
             return ObjectInputFilter.Status.ALLOWED;
         }

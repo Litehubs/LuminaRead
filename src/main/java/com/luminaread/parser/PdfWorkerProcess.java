@@ -15,7 +15,6 @@ import java.util.logging.Logger;
 /** Runs one bounded PDFBox operation in a JVM outside the desktop process. */
 final class PdfWorkerProcess {
     static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
-    private static final long MAX_SOURCE_BYTES = 512L * 1024 * 1024;
     private static final long MAX_DIAGNOSTIC_BYTES = 1024 * 1024;
     private static final Logger LOG = Logger.getLogger(PdfWorkerProcess.class.getName());
 
@@ -23,7 +22,7 @@ final class PdfWorkerProcess {
 
     static void checkSource(Path source) throws IOException {
         var attrs = Files.readAttributes(source, java.nio.file.attribute.BasicFileAttributes.class);
-        if (!attrs.isRegularFile() || attrs.size() == 0 || attrs.size() > MAX_SOURCE_BYTES) {
+        if (!attrs.isRegularFile() || attrs.size() == 0 || attrs.size() > PdfPages.MAX_SOURCE_BYTES) {
             throw new IOException("PDF недоступен или превышает допустимый размер");
         }
     }
