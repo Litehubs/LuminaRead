@@ -1,5 +1,6 @@
 package com.luminaread.ui;
 
+import com.luminaread.service.PdfOcrCache;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
@@ -34,10 +35,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PdfViewerTest {
     @Test
-    void pageTurnKeysWorkFromTheFocusedSheet() throws Exception {
+    void pageTurnKeysWorkFromTheFocusedSheet(@TempDir Path temp) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var requests = new ArrayList<Integer>();
-            var viewer = new PdfViewer(requests::add);
+            var viewer = new PdfViewer(requests::add, new PdfOcrCache(temp.resolve("ocr")));
             viewer.open(Path.of("navigation-test.pdf"), 5, 2);
             try {
                 var sheet = find(viewer, JLabel.class, "Страница PDF");
@@ -56,10 +57,10 @@ class PdfViewerTest {
     }
 
     @Test
-    void pageFieldValidatesAndFollowsNavigation() throws Exception {
+    void pageFieldValidatesAndFollowsNavigation(@TempDir Path temp) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var requests = new ArrayList<Integer>();
-            var viewer = new PdfViewer(requests::add);
+            var viewer = new PdfViewer(requests::add, new PdfOcrCache(temp.resolve("ocr")));
             viewer.open(Path.of("navigation-test.pdf"), 5000, 7);
             try {
                 var field = find(viewer, JTextField.class, "Номер страницы PDF");
@@ -115,7 +116,7 @@ class PdfViewerTest {
         var rendered = new CountDownLatch(1);
         PdfViewer[] viewer = new PdfViewer[1];
         SwingUtilities.invokeAndWait(() -> {
-            viewer[0] = new PdfViewer(page -> {});
+            viewer[0] = new PdfViewer(page -> {}, new PdfOcrCache(temp.resolve("ocr")));
             viewer[0].setSize(720, 520);
             viewer[0].doLayout();
             var sheet = find(viewer[0], JLabel.class, "Страница PDF");
@@ -177,7 +178,7 @@ class PdfViewerTest {
         var requests = new ArrayList<Integer>();
         PdfViewer[] viewer = new PdfViewer[1];
         SwingUtilities.invokeAndWait(() -> {
-            viewer[0] = new PdfViewer(requests::add);
+            viewer[0] = new PdfViewer(requests::add, new PdfOcrCache(temp.resolve("ocr")));
             viewer[0].setSize(700, 500);
             viewer[0].doLayout();
             viewer[0].open(file, 10, 4);

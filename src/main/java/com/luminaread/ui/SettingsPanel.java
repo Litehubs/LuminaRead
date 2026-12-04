@@ -34,9 +34,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import java.util.stream.Stream;
 
 public class SettingsPanel extends JPanel {
+    private static final Logger LOG = Logger.getLogger(SettingsPanel.class.getName());
+
     private final LibraryStorageService storageService;
     private final ITtsService ttsService;
     private final Consumer<ThemePalette> onThemeChangedGlobal;
@@ -48,6 +52,10 @@ public class SettingsPanel extends JPanel {
     private final List<Consumer<ThemePalette>> themeStyles = new ArrayList<>();
     private final JButton resetDefaults = ModernUiFactory.createFlatButton(
             "Сбросить настройки по умолчанию", ThemePalette.byId(null));
+    private final JButton clearOcrCacheButton = ModernUiFactory.createFlatButton(
+            "Очистить кэш OCR", ThemePalette.byId(null));
+    private final JLabel ocrCacheStatus = new JLabel();
+    private final LatestSwingRequest<Void> ocrCacheClear = new LatestSwingRequest<>();
     private final DownloadsSection downloads;
     private final BackupSection backups;
     private final YandexAuthService yandex = YandexAuthService.getInstance();
@@ -99,6 +107,7 @@ public class SettingsPanel extends JPanel {
         mainScroll.setOpaque(false);
         mainScroll.getViewport().setOpaque(false);
         resetDefaults.addActionListener(e -> resetSettingsToDefaults());
+        clearOcrCacheButton.addActionListener(e -> clearOcrCache());
         buildSettings();
         applyTheme(currentTheme);
         yandex.addListener(authListener);
@@ -123,6 +132,7 @@ public class SettingsPanel extends JPanel {
         mainContainer.add(backups);
         mainContainer.add(Box.createVerticalStrut(16));
 
+        addSection(buildOcrCache());
         addSection(buildAppearance(s));
         addSection(buildTypography(s));
         addSection(buildReaderControls(s));
@@ -132,6 +142,24 @@ public class SettingsPanel extends JPanel {
     private void addSection(JPanel section) {
         mainContainer.add(section);
         mainContainer.add(Box.createVerticalStrut(16));
+    }
+
+    private JPanel buildOcrCache() {
+        JPanel section = createSectionCard("Кэш распознавания PDF");
+        JLabel hint = createSettingLabel("После очистки при запуске OCR текст будет распознан заново.");
+        hint.setAlignmentX(Component.LEFT_ALIGNMENT);
+        clearOcrCacheButton.getAccessibleContext().setAccessibleDescription(hint.getText());
+        ocrCacheStatus.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
+        ocrCacheStatus.setAlignmentX(Component.LEFT_ALIGNMENT);
+        themeStyles.add(theme -> {
+            ModernUiFactory.styleFlatButton(clearOcrCacheButton, theme);
+            ocrCacheStatus.setForeground(theme.getTextSecondary());
+        });
+        section.add(hint);
+        section.add(Box.createVerticalStrut(8));
+        section.add(clearOcrCacheButton);
+        section.add(ocrCacheStatus);
+        return section;
     }
 
     private JPanel buildAppearance(ReaderSettings s) {
@@ -463,10 +491,30 @@ public class SettingsPanel extends JPanel {
         yandex.removeListener(authListener);
         downloads.disposeResources();
         backups.disposeResources();
+        clearOcrCacheButton.setEnabled(false);
+        ocrCacheClear.cancel();
     }
 
     java.util.concurrent.CompletableFuture<Void> stopBackup() {
         return backups.stop();
+    }
+
+    private void clearOcrCache() {
+        if (!clearOcrCacheButton.isEnabled()) return;
+        clearOcrCacheButton.setEnabled(false);
+        ocrCacheStatus.setText("Очистка кэша OCR…");
+        ocrCacheClear.start(() -> {
+            storageService.pdfOcrCache().clear();
+            return null;
+        }, unused -> showOcrCacheResult("Кэш OCR очищен."), error -> {
+            LOG.log(Level.WARNING, "Не удалось очистить кэш OCR", error);
+            showOcrCacheResult("Не удалось очистить кэш OCR. Повторите попытку.");
+        });
+    }
+
+    private void showOcrCacheResult(String message) {
+        ocrCacheStatus.setText(message);
+        clearOcrCacheButton.setEnabled(true);
     }
 
     private void clearImageCache() {

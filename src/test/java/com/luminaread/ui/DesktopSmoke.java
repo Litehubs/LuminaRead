@@ -56,6 +56,7 @@ import java.awt.event.MouseEvent;
 import java.awt.event.MouseWheelEvent;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
+import java.beans.PropertyChangeListener;
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -70,6 +71,8 @@ import java.util.function.BooleanSupplier;
 public final class DesktopSmoke {
     private static final Color PDF_MATCH_TINT = new Color(255, 219, 159);
     private static final Color PDF_SELECTION_TINT = new Color(168, 203, 255);
+    private static final String FIRST_OCR_MARKER = "FROSTED HORIZON";
+    private static final String SECOND_OCR_MARKER = "SILVER MEADOW";
 
     private DesktopSmoke() {}
 
@@ -203,7 +206,7 @@ public final class DesktopSmoke {
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
             verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"));
-            if (List.of(args).contains("--check-ocr")) verifyOcrPdf(windows[0], profile);
+            String ocrId = List.of(args).contains("--check-ocr") ? verifyOcrPdf(windows[0], storage, profile) : null;
             String pdfId = verifyPdfViewer(windows[0], storage, profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
             await(() -> !windows[0].isDisplayable(), "window close and progress flush");
@@ -212,6 +215,7 @@ public final class DesktopSmoke {
                     && b.getCurrentPageInChapter() == 0 && Path.of(b.getFilePath()).equals(relocated)),
                     "Restart lost the quote's page or relocated path");
             verifyRestoredPdf(reopened, pdfId);
+            if (ocrId != null) verifyRestoredOcr(reopened, ocrId);
             verifyFailedBackupRecovery(reopened, profile, archive, pdfId);
 
             System.out.println("Desktop smoke passed: " + System.getProperty("os.name") + " / " + UIManager.getLookAndFeel().getName());
@@ -289,7 +293,7 @@ public final class DesktopSmoke {
         var close = find(viewer, JButton.class, "Закрыть поиск по тексту PDF");
         onEdt(() -> {
             close.doClick(0);
-            dragPdfText(sheet);
+            dragPdfText(sheet, .087);
         });
         await(() -> pdfTextTint(sheet, PDF_SELECTION_TINT, .06, .06, .65, .12),
                 "highlight text selected by dragging on a physical PDF page");
@@ -309,26 +313,28 @@ public final class DesktopSmoke {
         await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "keep the PDF match page when leaving the strip");
     }
 
-    private static void verifyOcrPdf(MainWindow window, Path profile) throws Exception {
+    private static String verifyOcrPdf(MainWindow window, LibraryStorageService storage, Path profile)
+            throws Exception {
         Path pdf = profile.resolve("Offline recognition.pdf");
-        String marker = "FROSTED HORIZON";
-        var pixels = new BufferedImage(1200, 500, BufferedImage.TYPE_INT_RGB);
-        var graphics = pixels.createGraphics();
-        try {
-            graphics.setColor(Color.WHITE);
-            graphics.fillRect(0, 0, pixels.getWidth(), pixels.getHeight());
-            graphics.setColor(Color.BLACK);
-            graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 94));
-            graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
-            graphics.drawString(marker, 70, 260);
-        } finally {
-            graphics.dispose();
-        }
         try (var document = new PDDocument()) {
-            var page = new PDPage(new PDRectangle(360, 150));
-            document.addPage(page);
-            try (var stream = new PDPageContentStream(document, page)) {
-                stream.drawImage(LosslessFactory.createFromImage(document, pixels), 0, 0, 360, 150);
+            for (String marker : List.of(FIRST_OCR_MARKER, SECOND_OCR_MARKER)) {
+                var pixels = new BufferedImage(1200, 500, BufferedImage.TYPE_INT_RGB);
+                var graphics = pixels.createGraphics();
+                try {
+                    graphics.setColor(Color.WHITE);
+                    graphics.fillRect(0, 0, pixels.getWidth(), pixels.getHeight());
+                    graphics.setColor(Color.BLACK);
+                    graphics.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 94));
+                    graphics.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                    graphics.drawString(marker, 70, 260);
+                } finally {
+                    graphics.dispose();
+                }
+                var page = new PDPage(new PDRectangle(360, 150));
+                document.addPage(page);
+                try (var stream = new PDPageContentStream(document, page)) {
+                    stream.drawImage(LosslessFactory.createFromImage(document, pixels), 0, 0, 360, 150);
+                }
             }
             document.save(pdf.toFile());
         }
@@ -337,16 +343,88 @@ public final class DesktopSmoke {
         var viewer = find(reader, PdfViewer.class);
         var sheet = find(viewer, JLabel.class, "Страница PDF");
         onEdt(() -> window.importBookFromSystem(pdf.toFile()));
-        await(() -> sheet.isShowing() && sheet.getIcon() != null && pdfPageNumberShows(viewer, "1 / 1"),
+        await(() -> sheet.isShowing() && sheet.getIcon() != null && pdfPageNumberShows(viewer, "1 / 2"),
                 "display the PDF with raster text");
-        openPdfSearch(viewer, marker);
+        openPdfSearch(viewer, FIRST_OCR_MARKER);
         await(() -> pdfFindStatus(viewer, "Совпадений нет") && availableButton(viewer, "Распознать скан"),
                 "confirm that the scanned PDF has no embedded match");
-        onEdt(() -> button(viewer, "Распознать скан").doClick(0));
-        await(() -> pdfFindStatus(viewer, "1 / 1") && pdfTextTint(sheet, PDF_MATCH_TINT, .04, .3, .92, .58),
-                "recognize the scan offline and highlight the existing search query");
+        onEdt(() -> {
+            dragPdfText(sheet, .46);
+            require(pdfFindStatus(viewer, "Распознаю страницу 1 / 2…"), "Selecting text did not start OCR on page one");
+        });
+        await(() -> ocrMatch(viewer, sheet, "1 / 2"), "recognize the first scanned page when selecting its text");
         onEdt(() -> button(reader, "< Полка").doClick(0));
         await(() -> find(window, LibraryPanel.class).isShowing(), "return to the library after OCR");
+        return storage.getAllBooks().stream().filter(book -> "Offline recognition".equals(book.getTitle()))
+                .findFirst().orElseThrow().getId();
+    }
+
+    private static void verifyRestoredOcr(LibraryStorageService storage, String bookId) throws Exception {
+        var book = storage.findBook(bookId);
+        require(book != null, "Restart lost the scanned PDF");
+        MainWindow[] windows = new MainWindow[1];
+        try {
+            onEdt(() -> {
+                windows[0] = new MainWindow(storage, new OnlineCatalogService(), new TtsService(), text -> "");
+                windows[0].setSize(1040, 720);
+                windows[0].setVisible(true);
+                windows[0].openBookInReader(book);
+            });
+            var viewer = find(windows[0], PdfViewer.class);
+            var sheet = find(viewer, JLabel.class, "Страница PDF");
+            await(() -> sheet.isShowing() && sheet.getIcon() != null && pdfPageNumberShows(viewer, "1 / 2"),
+                    "reopen the scanned PDF from the saved library");
+            var status = find(viewer, JLabel.class, "Состояние поиска в PDF");
+            boolean[] startedOcr = {false};
+            PropertyChangeListener watchOcr = event -> {
+                if (event.getNewValue() instanceof String text && text.startsWith("Распознаю страницу")) {
+                    startedOcr[0] = true;
+                }
+            };
+            onEdt(() -> status.addPropertyChangeListener("text", watchOcr));
+            var query = openPdfSearch(viewer, FIRST_OCR_MARKER);
+            await(() -> ocrMatch(viewer, sheet, "1 / 2"), "search and highlight saved OCR text after restart");
+            onEdt(() -> {
+                status.removePropertyChangeListener("text", watchOcr);
+                require(!startedOcr[0], "Searching after restart started OCR again");
+                query.setText(SECOND_OCR_MARKER);
+                query.postActionEvent();
+            });
+            await(() -> pdfFindStatus(viewer, "Совпадений нет") && availableButton(viewer, "Продолжить распознавание"),
+                    "leave the unrecognized second page out of search results");
+            onEdt(() -> {
+                button(viewer, "Продолжить распознавание").doClick(0);
+                require(pdfFindStatus(viewer, "Распознаю страницу 2 / 2…"), "OCR did not resume on page two");
+            });
+            await(() -> ocrMatch(viewer, sheet, "2 / 2"), "recognize and highlight the remaining scanned page");
+            var reader = find(windows[0], ReaderPanel.class);
+            onEdt(() -> button(reader, "< Полка").doClick(0));
+            await(() -> find(windows[0], LibraryPanel.class).isShowing(), "leave the scanned PDF before clearing OCR");
+            onEdt(() -> button(windows[0], "Настройки и загрузки").doClick(0));
+            var settings = find(windows[0], SettingsPanel.class);
+            var clearCache = find(settings, JButton.class, "Очистить кэш OCR");
+            require(clearCache != null, "Missing accessible OCR cache action");
+            await(() -> clearCache.isShowing() && clearCache.isEnabled(), "offer OCR cache clearing in settings");
+            onEdt(() -> clearCache.doClick(0));
+            await(() -> find(settings, JLabel.class, "Кэш OCR очищен.") != null,
+                    "confirm that the OCR cache was cleared");
+            onEdt(() -> windows[0].openBookInReader(book));
+            await(() -> sheet.isShowing() && sheet.getIcon() != null, "reopen the PDF after clearing OCR");
+            openPdfSearch(viewer, FIRST_OCR_MARKER);
+            await(() -> pdfFindStatus(viewer, "Совпадений нет") && availableButton(viewer, "Распознать скан"),
+                    "remove the cached OCR search result and allow recognition again");
+            onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
+            await(() -> !windows[0].isDisplayable(), "close the reopened OCR window");
+        } finally {
+            onEdt(() -> {
+                if (windows[0] != null) windows[0].dispose();
+            });
+        }
+    }
+
+    private static boolean ocrMatch(PdfViewer viewer, JLabel sheet, String page) {
+        return pdfFindStatus(viewer, "1 / 1") && pdfPageNumberShows(viewer, page)
+                && pdfTextTint(sheet, PDF_MATCH_TINT, .04, .3, .92, .58);
     }
 
     private static JTextField openPdfSearch(PdfViewer viewer, String query) throws Exception {
@@ -398,12 +476,12 @@ public final class DesktopSmoke {
         return false;
     }
 
-    private static void dragPdfText(JLabel sheet) {
+    private static void dragPdfText(JLabel sheet, double heightFraction) {
         var icon = sheet.getIcon();
         int width = icon.getIconWidth();
         int height = icon.getIconHeight();
         int x = (sheet.getWidth() - width) / 2;
-        int y = (sheet.getHeight() - height) / 2 + (int) (.087 * height);
+        int y = (sheet.getHeight() - height) / 2 + (int) (heightFraction * height);
         int start = x + (int) (.07 * width);
         int end = x + width / 2;
         long now = System.currentTimeMillis();
