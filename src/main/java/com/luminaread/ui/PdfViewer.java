@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import com.luminaread.parser.PdfPages;
 import com.luminaread.parser.PdfTextLayer.Box;
+import com.luminaread.service.PdfOcrCache;
 import com.luminaread.util.WeightedCache;
 import com.luminaread.util.WrapLayout;
 
@@ -73,9 +74,8 @@ final class PdfViewer extends JPanel {
     private final JCheckBox continuous = new JCheckBox("Вертикальная прокрутка");
     private final JButton find = new JButton("Найти в PDF");
     private final JButton retry = new JButton("Повторить");
-    private final PdfTextTools textTools = new PdfTextTools(() -> this.page, this::revealMatch, this::repaintPages,
-            this::focusPage);
-    private final PdfPageStrip strip = new PdfPageStrip(this::pageScrolled, retry::setVisible, textTools);
+    private final PdfTextTools textTools;
+    private final PdfPageStrip strip;
     private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private final PdfThumbnails thumbnails;
     private final LatestSwingRequest<BufferedImage> pageRequest = new LatestSwingRequest<>();
@@ -89,9 +89,11 @@ final class PdfViewer extends JPanel {
     private BufferedImage image;
     private Box pendingMatch;
 
-    PdfViewer(IntConsumer onPageChanged) {
+    PdfViewer(IntConsumer onPageChanged, PdfOcrCache cache) {
         super(new BorderLayout());
         this.onPageChanged = Objects.requireNonNull(onPageChanged);
+        textTools = new PdfTextTools(() -> page, this::revealMatch, this::repaintPages, this::focusPage, cache);
+        strip = new PdfPageStrip(this::pageScrolled, retry::setVisible, textTools);
         thumbnails = new PdfThumbnails(onPageChanged);
         sheet.setFocusable(true);
         sheet.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));

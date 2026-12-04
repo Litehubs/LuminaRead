@@ -1,6 +1,8 @@
 package com.luminaread.ui;
 
+import com.luminaread.service.PdfOcrCache;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -22,9 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReaderThemeTest {
     @Test
-    void pdfControlsAndThumbnailFocusFollowTheActivePalette() throws Exception {
+    void pdfControlsAndThumbnailFocusFollowTheActivePalette(@TempDir Path temp) throws Exception {
         SwingUtilities.invokeAndWait(() -> {
-            var viewer = new PdfViewer(page -> {});
+            var viewer = new PdfViewer(page -> {}, new PdfOcrCache(temp.resolve("ocr")));
             var root = new JRootPane();
             root.getContentPane().add(viewer);
             viewer.open(Path.of("theme-test.pdf"), 1, 0);

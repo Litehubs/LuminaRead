@@ -102,6 +102,7 @@ public class LibraryStorageService {
     private final Object restoreLock = new Object();
     private final long stateLimit;
     private final BookCopies copies;
+    private final PdfOcrCache pdfOcrCache;
     private final SettingsJsonRepository settingsJsonRepository = new SettingsJsonRepository();
     private final ProgressStore progress;
     private final Map<String, ProgressStore.Position> checkpoints = new HashMap<>();
@@ -189,6 +190,7 @@ public class LibraryStorageService {
         this.stateFile = dataDir.resolve("library_state.bin");
         this.pendingRestore = dataDir.resolve("library-restore.bin");
         this.copies = new BookCopies(booksDir);
+        this.pdfOcrCache = new PdfOcrCache(dataDir.resolve("ocr-cache"));
         initDirectories();
         this.state = applyPendingRestore();
         if (state == null) loadState();
@@ -338,6 +340,10 @@ public class LibraryStorageService {
 
     Path profileDirectory() {
         return dataDir;
+    }
+
+    public PdfOcrCache pdfOcrCache() {
+        return pdfOcrCache;
     }
 
     public boolean hasRestoreFailure() {

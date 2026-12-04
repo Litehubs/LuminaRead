@@ -121,7 +121,7 @@ public class ReaderPanel extends JPanel {
     private final JPanel topControlContainer;
     private final JPanel primaryBar;
     private final JPanel secondaryBar;
-    private final PdfViewer pdfViewer = new PdfViewer(this::selectPdfPage);
+    private final PdfViewer pdfViewer;
     private final JPanel readerPages = new JPanel(new CardLayout());
     private final List<JComponent> textControls = new java.util.ArrayList<>();
     private final JButton tocBtn;
@@ -175,6 +175,7 @@ public class ReaderPanel extends JPanel {
         this.onThemeChangedGlobal = onThemeChangedGlobal;
         this.bookLoader = new ReaderBookLoader(storageService::loadBookContent);
         this.fileRecovery = new BookFileRecovery(storageService);
+        this.pdfViewer = new PdfViewer(this::selectPdfPage, storageService.pdfOcrCache());
         this.currentTheme = ThemePalette.byId(storageService.getSettings().getThemeId());
 
         setLayout(new BorderLayout(0, 0));

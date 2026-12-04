@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import com.luminaread.parser.PdfTextLayer.Box;
 import com.luminaread.parser.PdfTextLayer.Page;
+import com.luminaread.service.PdfOcrCache;
 import com.luminaread.ui.PdfTextSelection.Range;
 import com.luminaread.util.WrapLayout;
 
@@ -43,7 +44,7 @@ final class PdfTextTools extends JPanel {
     private final BiConsumer<Integer, Box> reveal;
     private final Runnable repaintPages;
     private final Runnable focusPage;
-    private final PdfTextDocument document = new PdfTextDocument(this::textChanged);
+    private final PdfTextDocument document;
     private final PdfFindBar bar;
     private final JButton recognize = new JButton();
     private final Timer debounce = new Timer(210, event -> search(1));
@@ -60,12 +61,14 @@ final class PdfTextTools extends JPanel {
     private List<Box> selectedBoxes = List.of();
     private List<Box> matchBoxes = List.of();
 
-    PdfTextTools(IntSupplier currentPage, BiConsumer<Integer, Box> reveal, Runnable repaintPages, Runnable focusPage) {
+    PdfTextTools(IntSupplier currentPage, BiConsumer<Integer, Box> reveal, Runnable repaintPages, Runnable focusPage,
+                 PdfOcrCache cache) {
         super(new WrapLayout(FlowLayout.LEFT, 5, 4));
         this.currentPage = currentPage;
         this.reveal = reveal;
         this.repaintPages = repaintPages;
         this.focusPage = focusPage;
+        document = new PdfTextDocument(this::textChanged, cache);
         bar = new PdfFindBar(ThemePalette.byId(null), this::search, this::queryChanged, this::hideFind);
         recognize.addActionListener(event -> {
             if (document.scanning()) document.stopRecognition();
@@ -310,7 +313,8 @@ final class PdfTextTools extends JPanel {
 
     private void updateStatus() {
         boolean ocr = document.scanning();
-        String button = ocr ? "Остановить распознавание" : "Распознать скан";
+        String button = ocr ? "Остановить распознавание"
+                : document.hasRecognizedPages() ? "Продолжить распознавание" : "Распознать скан";
         recognize.setText(button);
         recognize.getAccessibleContext().setAccessibleName(button);
         recognize.setVisible(ocr || document.canRecognize());
@@ -324,6 +328,9 @@ final class PdfTextTools extends JPanel {
                 status = (matchIndex + 1) + " / " + Math.min(matches.size(), MATCH_LIMIT)
                         + (matches.size() > MATCH_LIMIT ? "+" : "");
             } else if (searchedRevision >= 0) status = "Совпадений нет";
+        }
+        if (document.cacheFailed()) {
+            status += (status.isEmpty() ? "" : "  ·  ") + "Кэш OCR недоступен";
         }
         bar.setStatus(status);
     }
