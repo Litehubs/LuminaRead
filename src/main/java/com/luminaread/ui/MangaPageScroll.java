@@ -7,7 +7,6 @@ import javax.swing.event.ChangeListener;
 import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.util.BitSet;
-import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
@@ -23,7 +22,7 @@ final class MangaPageScroll implements AutoCloseable {
     private final JViewport viewport;
     private final MangaReaderCanvas canvas;
     private final MangaPageView[] pages;
-    private final BiConsumer<Integer, Consumer<BufferedImage>> load;
+    private final BiFunction<Integer, Consumer<BufferedImage>, Runnable> load;
     private final Consumer<Position> savePosition;
     private final IntFunction<String> pageError;
     private final Supplier<ThemePalette> theme;
@@ -35,12 +34,14 @@ final class MangaPageScroll implements AutoCloseable {
     private boolean layoutDirty = true;
     private boolean layingOut;
     private boolean refreshPending;
-    private boolean loading;
+    private int loadingPage = -1;
+    private Runnable cancelLoad;
+    private long loadVersion;
     private boolean closed;
 
     MangaPageScroll(JScrollPane scrollPane, int count, Position position,
                        BiFunction<Integer, Runnable, MangaPageView> create,
-                       BiConsumer<Integer, Consumer<BufferedImage>> load,
+                       BiFunction<Integer, Consumer<BufferedImage>, Runnable> load,
                        Consumer<Position> savePosition, IntFunction<String> pageError,
                        Supplier<ThemePalette> theme) {
         this.scrollPane = scrollPane;
@@ -97,10 +98,15 @@ final class MangaPageScroll implements AutoCloseable {
         int nearbyLast = Math.min(pages.length - 1, last + 1);
         for (int i = 0; i < nearbyFirst; i++) pages[i].releaseImage();
         for (int i = nearbyLast + 1; i < pages.length; i++) pages[i].releaseImage();
-        if (loading) return;
-        for (int i = first; i <= last; i++) if (loadIfNeeded(i)) return;
-        if (nearbyFirst < first && loadIfNeeded(nearbyFirst)) return;
-        if (nearbyLast > last) loadIfNeeded(nearbyLast);
+        int visible = nextPage(first, last);
+        if (loadingPage >= 0) {
+            int keepFrom = visible >= 0 ? first : nearbyFirst;
+            int keepTo = visible >= 0 ? last : nearbyLast;
+            if (loadingPage >= keepFrom && loadingPage <= keepTo) return;
+            cancelLoading();
+        }
+        int next = visible >= 0 ? visible : nextPage(nearbyFirst, nearbyLast);
+        if (next >= 0) loadPage(next);
     }
 
     private void layoutPages() {
@@ -133,26 +139,41 @@ final class MangaPageScroll implements AutoCloseable {
         return left;
     }
 
-    private boolean loadIfNeeded(int index) {
+    private int nextPage(int from, int to) {
+        for (int index = from; index <= to; index++) {
+            if (!pages[index].hasImage() && !failed.get(index)) return index;
+        }
+        return -1;
+    }
+
+    private void loadPage(int index) {
         MangaPageView page = pages[index];
-        if (page.hasImage() || failed.get(index)) return false;
-        loading = true;
-        load.accept(index, image -> {
-            if (closed) return;
-            loading = false;
+        loadingPage = index;
+        long version = ++loadVersion;
+        cancelLoad = load.apply(index, image -> {
+            if (closed || version != loadVersion) return;
+            loadingPage = -1;
+            cancelLoad = null;
             if (image == null) {
                 failed.set(index);
                 page.setError(pageError.apply(index), theme.get());
             } else {
                 layoutDirty = page.setImage(image) || layoutDirty;
             }
-            refresh();
+            scheduleRefresh();
         });
-        return true;
+    }
+
+    private void cancelLoading() {
+        loadVersion++;
+        if (cancelLoad != null) cancelLoad.run();
+        cancelLoad = null;
+        loadingPage = -1;
     }
 
     @Override public void close() {
         closed = true;
+        cancelLoading();
         viewport.removeChangeListener(viewportListener);
         for (MangaPageView page : pages) page.releaseImage();
     }

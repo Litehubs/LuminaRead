@@ -1364,9 +1364,10 @@ public class MangaPanel extends JPanel {
         });
     }
 
-    private void requestPage(ChapterStore.Key local, List<String> urls, int index, int token, Consumer<BufferedImage> complete) {
-        if (local == null) pageLoader.load(urls.get(index), token, complete);
-        else pageLoader.load(() -> MangaOfflineChapter.readPage(offlineStore, local, index), token, complete);
+    private Runnable requestPage(ChapterStore.Key local, List<String> urls, int index, int token,
+                                 Consumer<BufferedImage> complete) {
+        if (local == null) return pageLoader.load(urls.get(index), token, complete);
+        return pageLoader.load(() -> MangaOfflineChapter.readPage(offlineStore, local, index), token, complete);
     }
 
     private static String pageError(ChapterStore.Key local, int index) {

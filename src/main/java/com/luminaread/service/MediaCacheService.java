@@ -114,6 +114,7 @@ public class MediaCacheService implements IMediaCacheService {
 
         if (serversToTry != null) {
             for (String altServer : serversToTry) {
+                if (Thread.currentThread().isInterrupted()) return null;
                 String altUrl = replaceHost(urlStr, altServer);
                 if (altUrl != null && !altUrl.equals(urlStr)) {
                     BufferedImage altImg = download.apply(altUrl);

@@ -4,14 +4,21 @@ import org.junit.jupiter.api.Test;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import java.awt.Color;
+import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MangaPageViewTest {
@@ -91,6 +98,45 @@ class MangaPageViewTest {
             layout(scroll, canvas, 780);
             assertEquals(500 * 17, page.getHeight());
         });
+    }
+
+    @Test void jumpingInTheScrollStartsTheVisiblePageWhileAnEarlierLoadIsStalled() throws Exception {
+        var requests = new ArrayList<Integer>();
+        var cancellations = new ArrayList<Integer>();
+        var results = new HashMap<Integer, Consumer<BufferedImage>>();
+        var viewport = new AtomicReference<JViewport>();
+        var reader = new AtomicReference<MangaPageScroll>();
+        SwingUtilities.invokeAndWait(() -> {
+            var canvas = new MangaReaderCanvas();
+            var scroll = new JScrollPane(canvas);
+            viewport.set(scroll.getViewport());
+            reader.set(new MangaPageScroll(scroll, 12, new MangaPageScroll.Position(0, 0),
+                    (index, retry) -> new MangaPageView(index + 1, 500, MangaPanel.ALIGN_CENTER,
+                            0, 0, false, retry, null, null),
+                    (index, complete) -> {
+                        requests.add(index);
+                        results.put(index, complete);
+                        return () -> cancellations.add(index);
+                    }, ignored -> {}, ignored -> "Ошибка", () -> ThemePalette.byId(null)));
+            layout(scroll, canvas, 500);
+        });
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals(List.of(0), requests);
+                var canvas = (MangaReaderCanvas) viewport.get().getView();
+                viewport.get().setViewPosition(new Point(0, canvas.getComponent(6).getY()));
+            });
+            SwingUtilities.invokeAndWait(() -> {
+                assertEquals(List.of(0, 6), requests);
+                assertEquals(List.of(0), cancellations);
+                results.get(0).accept(new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB));
+                var canvas = (MangaReaderCanvas) viewport.get().getView();
+                assertFalse(((MangaPageView) canvas.getComponent(0)).hasImage());
+            });
+        } finally {
+            SwingUtilities.invokeAndWait(() -> reader.get().close());
+        }
+        assertEquals(List.of(0, 6), cancellations);
     }
 
     private static void layout(JScrollPane scroll, MangaReaderCanvas canvas, int width) {
