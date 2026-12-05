@@ -25,7 +25,7 @@ class MangaPageRetryTest {
             AtomicInteger calls = new AtomicInteger(); MangaPanel[] panel = new MangaPanel[1];
             try {
                 SwingUtilities.invokeAndWait(() -> panel[0] = new MangaPanel(null, new MangaService() {
-                    @Override public BufferedImage loadImageCached(String url) {
+                    @Override public BufferedImage loadMangaPageCached(String url) {
                         if (calls.incrementAndGet() == 1) throw new IllegalStateException("simulated image failure");
                         return new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB);
                     }
@@ -33,7 +33,20 @@ class MangaPageRetryTest {
                 var pages = MangaPanel.class.getDeclaredField("currentPages"); pages.setAccessible(true);
                 var canvas = MangaPanel.class.getDeclaredField("readerCanvasPanel"); canvas.setAccessible(true);
                 var render = MangaPanel.class.getDeclaredMethod("renderReaderPages"); render.setAccessible(true);
-                SwingUtilities.invokeAndWait(() -> { try { pages.set(panel[0], List.of("page")); render.invoke(panel[0]); } catch (Exception ex) { throw new RuntimeException(ex); } });
+                SwingUtilities.invokeAndWait(() -> {
+                    try {
+                        pages.set(panel[0], List.of("page"));
+                        render.invoke(panel[0]);
+                        var reader = (MangaReaderCanvas) canvas.get(panel[0]);
+                        var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, reader);
+                        scroll.setSize(520, 360);
+                        scroll.doLayout();
+                        scroll.getViewport().doLayout();
+                        reader.doLayout();
+                    } catch (ReflectiveOperationException ex) {
+                        throw new IllegalStateException(ex);
+                    }
+                });
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5); MangaPageView[] page = new MangaPageView[1];
                 while (System.nanoTime() < deadline) {
                     boolean[] ready = {false};

@@ -3,8 +3,10 @@ package com.luminaread.ui;
 import org.junit.jupiter.api.Test;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import java.awt.Color;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
@@ -31,7 +33,7 @@ class MangaPageViewTest {
             pressSpace(retryButton, false);
             pressSpace(retryButton, true);
             assertEquals(2, retry.get(), "Space activates the retry button");
-            page.setImage(new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB), 120, MangaPanel.ALIGN_CENTER, 0, 8);
+            page.setImage(new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB));
             assertFalse(message.isVisible());
             assertFalse(retryButton.isVisible());
             assertEquals(248, page.getPreferredSize().height);
@@ -40,6 +42,75 @@ class MangaPageViewTest {
             assertEquals(1, left.get());
             assertEquals(1, right.get());
         });
+    }
+
+    @Test void drawsTheBottomOfTallPagesBeforeStartingTheNextAfterResize() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var canvas = new MangaReaderCanvas();
+            var scroll = new JScrollPane(canvas);
+            var first = new MangaPageView(1, 500, MangaPanel.ALIGN_FIT_WIDTH, 0, 6, false, null, null, null);
+            var second = new MangaPageView(2, 500, MangaPanel.ALIGN_FIT_WIDTH, 0, 6, false, null, null, null);
+            canvas.add(first);
+            canvas.add(second);
+            layout(scroll, canvas, 260);
+
+            var tall = new BufferedImage(10, 170, BufferedImage.TYPE_INT_RGB);
+            var pixels = tall.createGraphics();
+            try {
+                pixels.setColor(Color.BLUE);
+                pixels.fillRect(0, 160, 10, 10);
+            } finally {
+                pixels.dispose();
+            }
+            first.setImage(tall);
+            second.setImage(new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB));
+            for (int width : new int[]{670, 280, 940}) {
+                layout(scroll, canvas, width);
+                int expectedHeight = first.getWidth() * 17 + 6;
+                assertEquals(expectedHeight, first.getHeight());
+                assertEquals(expectedHeight, second.getY());
+                assertEquals(second.getY() + second.getHeight(), canvas.getHeight());
+                assertEquals(Color.BLUE.getRGB(), pixel(canvas, first.getWidth() / 2, second.getY() - 11));
+            }
+
+            first.releaseImage();
+            layout(scroll, canvas, 460);
+            assertEquals(first.getWidth() * 17 + 6, second.getY(), "Unloaded pages keep their geometry");
+        });
+    }
+
+    @Test void aSinglePageUsesTheViewportWidthEvenWhenItArrivesBeforeLayout() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var canvas = new MangaReaderCanvas();
+            var scroll = new JScrollPane(canvas);
+            var page = new MangaPageView(1, 500, MangaPanel.ALIGN_CENTER, 0, 0, true, null, null, null);
+            canvas.add(page);
+            page.setImage(new BufferedImage(10, 170, BufferedImage.TYPE_INT_RGB));
+            layout(scroll, canvas, 280);
+            assertEquals(page.getWidth() * 17, page.getHeight());
+            layout(scroll, canvas, 780);
+            assertEquals(500 * 17, page.getHeight());
+        });
+    }
+
+    private static void layout(JScrollPane scroll, MangaReaderCanvas canvas, int width) {
+        scroll.setSize(width, 420);
+        scroll.doLayout();
+        scroll.getViewport().doLayout();
+        canvas.doLayout();
+    }
+
+    private static int pixel(MangaReaderCanvas canvas, int x, int y) {
+        var pixel = new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB);
+        var graphics = pixel.createGraphics();
+        try {
+            graphics.setClip(0, 0, 1, 1);
+            graphics.translate(-x, -y);
+            canvas.paint(graphics);
+            return pixel.getRGB(0, 0);
+        } finally {
+            graphics.dispose();
+        }
     }
 
     private static void pressSpace(JButton button, boolean released) {

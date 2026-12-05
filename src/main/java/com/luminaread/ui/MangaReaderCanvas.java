@@ -5,7 +5,30 @@ import java.awt.*;
 
 final class MangaReaderCanvas extends JPanel implements Scrollable {
     MangaReaderCanvas() {
-        setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+        super(null);
+    }
+
+    @Override public Dimension getPreferredSize() {
+        int width = getParent() instanceof JViewport viewport ? viewport.getExtentSize().width : getWidth();
+        if (width <= 0) {
+            for (Component child : getComponents()) width = Math.max(width, child.getPreferredSize().width);
+        }
+        int height = 0;
+        for (Component child : getComponents()) height += heightOf(child, width);
+        return new Dimension(width, height);
+    }
+
+    @Override public void doLayout() {
+        int y = 0;
+        for (Component child : getComponents()) {
+            int height = heightOf(child, getWidth());
+            child.setBounds(0, y, getWidth(), height);
+            y += height;
+        }
+    }
+
+    private static int heightOf(Component child, int width) {
+        return child instanceof MangaPageView page ? page.heightForWidth(width) : child.getPreferredSize().height;
     }
 
     @Override

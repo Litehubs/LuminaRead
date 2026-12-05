@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
@@ -107,6 +108,71 @@ class MangaOfflineTest {
         assertTrue(store.list().isEmpty());
     }
 
+    @Test void sourceFilterWorksIndependentlyInEachSection(@TempDir Path home) throws Exception {
+        var mangaDex = new MangaItem("dex", "From MangaDex", "", "", "", "MangaDex", "", "");
+        var mangaLib = new MangaItem("lib", "From MangaLib", "", "", "", "MangaLib (RU)", "", "");
+        var titles = Map.of(mangaDex.id, mangaDex, mangaLib.id, mangaLib);
+        var state = new MangaStateRepository(home.resolve("manga.json"));
+        state.saveState(titles, titles, Map.of(), Map.of());
+
+        var store = new ChapterStore(home.resolve("files"));
+        byte[] image = MangaPageData.encode(new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB));
+        store.save(new ChapterStore.Key(mangaDex.id, "chapter"), mangaDex.title, "Гл. 1",
+                Map.of("source", mangaDex.source), output -> output.add(image));
+        store.save(new ChapterStore.Key(mangaLib.id, "chapter"), mangaLib.title, "Гл. 2",
+                Map.of("chapterSource", mangaLib.source), output -> output.add(image));
+        store.save(new ChapterStore.Key("legacy", "chapter"), "Unknown source", "Гл. 3", Map.of(),
+                output -> output.add(image));
+
+        var searchFilter = new AtomicReference<String>();
+        var source = new Source(state) {
+            @Override public MangaSearchResult searchMangaDetailed(String query, String filter) {
+                searchFilter.set(filter);
+                return new MangaSearchResult(List.of(), List.of());
+            }
+        };
+        var panel = onEdt(() -> newPanel(source, store));
+        try {
+            SwingUtilities.invokeAndWait(() -> select(panel, "Источник:", "MangaDex (EN/RU)"));
+            await(() -> "MangaDex (EN/RU)".equals(searchFilter.get()));
+
+            SwingUtilities.invokeAndWait(() -> {
+                combo(panel, "Раздел:").setSelectedIndex(1);
+                assertEquals("Все источники", combo(panel, "Источник:").getSelectedItem().toString());
+                select(panel, "Источник:", "MangaLib (RU)");
+                assertNotNull(label(panel, mangaLib.title));
+                assertNull(label(panel, mangaDex.title));
+
+                combo(panel, "Раздел:").setSelectedIndex(2);
+                assertEquals("Все источники", combo(panel, "Источник:").getSelectedItem().toString());
+                select(panel, "Источник:", "MangaDex (EN/RU)");
+                assertNotNull(label(panel, mangaDex.title));
+                assertNull(label(panel, mangaLib.title));
+
+                select(panel, "Раздел:", "На устройстве");
+                assertEquals("Все источники", combo(panel, "Источник:").getSelectedItem().toString());
+                assertTrue(combo(panel, "Источник:").isEnabled());
+            });
+            await(() -> labelContaining(panel, "Глав на устройстве: 3 ·") != null && label(panel, "Unknown source") != null);
+            SwingUtilities.invokeAndWait(() -> select(panel, "Источник:", "MangaLib (RU)"));
+            await(() -> labelContaining(panel, "Глав на устройстве: 1 ·") != null);
+            assertNotNull(onEdt(() -> label(panel, mangaLib.title)));
+            assertNull(onEdt(() -> label(panel, mangaDex.title)));
+            SwingUtilities.invokeAndWait(() -> select(panel, "Источник:", "Remanga (RU)"));
+            await(() -> label(panel, "Для выбранного источника нет скачанных глав.") != null);
+            assertEquals(3, store.list().size());
+
+            SwingUtilities.invokeAndWait(() -> {
+                combo(panel, "Раздел:").setSelectedIndex(1);
+                assertEquals("MangaLib (RU)", combo(panel, "Источник:").getSelectedItem().toString());
+                combo(panel, "Раздел:").setSelectedIndex(0);
+                assertEquals("MangaDex (EN/RU)", combo(panel, "Источник:").getSelectedItem().toString());
+            });
+        } finally {
+            dispose(panel);
+        }
+    }
+
     @Test void scrollModeLoadsNearbyPagesAndRestoresThePositionWithinAPage(@TempDir Path home) throws Exception {
         Path state = home.resolve("manga.json");
         var files = new ChapterStore(home.resolve("files"));
@@ -119,7 +185,7 @@ class MangaOfflineTest {
         source.online.set(false);
         var panel = onEdt(() -> newPanel(source, files));
         try {
-            SwingUtilities.invokeAndWait(() -> click(panel, "На устройстве"));
+            SwingUtilities.invokeAndWait(() -> select(panel, "Раздел:", "На устройстве"));
             await(() -> button(panel, "Читать") != null);
             SwingUtilities.invokeAndWait(() -> {
                 click(panel, "Читать");
@@ -222,6 +288,10 @@ class MangaOfflineTest {
             requireNetwork();
             return null;
         }
+        @Override public BufferedImage loadMangaPageCached(String url) {
+            requireNetwork();
+            return null;
+        }
         @Override public byte[] fetchDownloadPage(MangaChapter chapter, String url) throws IOException {
             requireNetwork();
             downloaded.incrementAndGet();
@@ -262,6 +332,21 @@ class MangaOfflineTest {
     }
     private static JLabel labelContaining(Container panel, String text) {
         return find(panel, JLabel.class, candidate -> candidate.getText() != null && candidate.getText().contains(text));
+    }
+    private static JComboBox<?> combo(Container panel, String name) {
+        JComboBox<?> combo = find(panel, JComboBox.class, candidate -> name.equals(candidate.getAccessibleContext().getAccessibleName()));
+        assertNotNull(combo, name);
+        return combo;
+    }
+    private static void select(Container panel, String name, String item) {
+        JComboBox<?> combo = combo(panel, name);
+        for (int i = 0; i < combo.getItemCount(); i++) {
+            if (item.equals(combo.getItemAt(i).toString())) {
+                combo.setSelectedIndex(i);
+                return;
+            }
+        }
+        fail("Missing option " + item);
     }
     private static <T extends Component> T find(Component root, Class<T> type, java.util.function.Predicate<T> test) {
         if (!root.isVisible()) return null;

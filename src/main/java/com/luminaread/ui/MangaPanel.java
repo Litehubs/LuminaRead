@@ -18,6 +18,7 @@ import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,29 @@ public class MangaPanel extends JPanel {
 
     private static final int ON_DEVICE = 3;
     private static final String OFFLINE_PAGE = "offlinePage:";
+
+    private enum SourceFilter {
+        ALL("Все источники"), MANGALIB("MangaLib", "RU"), REMANGA("Remanga", "RU"), MANGADEX("MangaDex", "EN/RU");
+
+        private final String label;
+        private final String source;
+
+        SourceFilter(String label) {
+            this.label = label;
+            this.source = "";
+        }
+
+        SourceFilter(String source, String languages) {
+            this.label = source + " (" + languages + ")";
+            this.source = source;
+        }
+
+        boolean matches(String value) {
+            return this == ALL || source.equals(value) || value.startsWith(source + " (");
+        }
+
+        @Override public String toString() { return label; }
+    }
 
     private final IMangaService mangaService;
     private final ChapterStore offlineStore;
@@ -78,9 +102,8 @@ public class MangaPanel extends JPanel {
     private int autoScrollSpeed = 45;
 
     private final JTextField searchField = new JTextField();
-    private final JComboBox<String> sourceSelector = new JComboBox<>(new String[]{
-            "Все источники", "MangaLib (RU)", "Remanga (RU)", "MangaDex (EN/RU)"
-    });
+    private final Map<Integer, ComboBoxModel<SourceFilter>> sectionSources = new HashMap<>();
+    private final JComboBox<SourceFilter> sourceSelector = new JComboBox<>(sourceModel(0));
     private final FavoriteUpdates updates = new FavoriteUpdates(true, this::chapterChecks);
     private final JButton clearHistoryButton = new JButton("Очистить историю");
     private final JComboBox<String> categoryTabs = new JComboBox<>(new String[]{
@@ -133,7 +156,7 @@ public class MangaPanel extends JPanel {
     private List<String> currentPages = new ArrayList<>();
     private List<ChapterStore.Entry> readerDownloads = List.of();
     private ChapterStore.Entry currentDownload;
-    private MangaOfflineScroll offlineScroll;
+    private MangaPageScroll pageScroll;
     private int offlineScrollOffset;
     private final Timer offlineProgressSave = new Timer(350, event -> saveListState());
     private int currentChapterIndex = 0;
@@ -159,7 +182,7 @@ public class MangaPanel extends JPanel {
         this.onToggleSidebar = onToggleSidebar;
         this.mangaService = Objects.requireNonNull(mangaService);
         this.offlineStore = Objects.requireNonNull(offlineStore);
-        this.pageLoader = new MangaPageLoader(workers, mangaService::loadImageCached,
+        this.pageLoader = new MangaPageLoader(workers, mangaService::loadMangaPageCached,
                 token -> !disposed && token == currentLoadToken.get());
         offlineProgressSave.setRepeats(false);
         setLayout(new BorderLayout());
@@ -216,7 +239,7 @@ public class MangaPanel extends JPanel {
     public void disposeResources() {
         if (disposed) return;
         flushOfflinePage();
-        closeOfflineScroll();
+        closePageScroll();
         disposed = true;
         cancelViewTransition();
         yandexService.removeListener(authListener);
@@ -276,7 +299,7 @@ public class MangaPanel extends JPanel {
     private void clearHistory() {
         if (historyManga.isEmpty() || !CatalogListControls.confirmClear(this)) return;
         CatalogListControls.edit(this, historyManga, historyManga::clear, this::persistListState,
-                this::onCategoryChanged);
+                this::refreshCatalog);
     }
 
     private void updateAuthButtonState(YandexAuthService.Account account) {
@@ -292,10 +315,8 @@ public class MangaPanel extends JPanel {
 
     private CatalogExploreView buildExploreView() {
         authBtn.addActionListener(e -> showAuthDialog());
-        categoryTabs.addActionListener(e -> onCategoryChanged());
-        sourceSelector.addActionListener(e -> {
-            if (categoryTabs.getSelectedIndex() == 0) performSearch(searchField.getText());
-        });
+        categoryTabs.addActionListener(e -> refreshCatalog());
+        sourceSelector.addActionListener(e -> refreshCatalog());
         clearHistoryButton.setVisible(false);
         clearHistoryButton.addActionListener(e -> clearHistory());
 
@@ -305,7 +326,7 @@ public class MangaPanel extends JPanel {
         JButton find = new JButton("🔍 Найти мангу / манхву");
         find.addActionListener(e -> startSearchFromField());
 
-        JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton, ON_DEVICE);
+        JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton);
         return new CatalogExploreView("Манга и манхва",
                 authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
     }
@@ -324,23 +345,39 @@ public class MangaPanel extends JPanel {
         else categoryTabs.setSelectedIndex(0);
     }
 
-    private void onCategoryChanged() {
+    private ComboBoxModel<SourceFilter> sourceModel(int section) {
+        return sectionSources.computeIfAbsent(section, ignored -> new DefaultComboBoxModel<>(SourceFilter.values()));
+    }
+
+    private SourceFilter selectedSource() {
+        SourceFilter source = (SourceFilter) sourceSelector.getSelectedItem();
+        return source == null ? SourceFilter.ALL : source;
+    }
+
+    private void refreshCatalog() {
         mangaSearch.cancel();
         offlineListRequest.cancel();
         catalogRenderToken.incrementAndGet();
         int idx = categoryTabs.getSelectedIndex();
+        var sourceModel = sourceModel(idx);
+        if (sourceSelector.getModel() != sourceModel) sourceSelector.setModel(sourceModel);
         updates.showInFavorites(idx == 1, !favoriteManga.isEmpty());
         clearHistoryButton.setVisible(idx == 2 && !historyManga.isEmpty());
-        sourceSelector.setEnabled(idx != ON_DEVICE);
         if (idx == 0) {
             performSearch(searchField.getText());
         } else if (idx == 1) {
-            renderMangaItems(new ArrayList<>(favoriteManga.values()), "Избранная манга (" + favoriteManga.size() + ")");
+            renderSavedManga(favoriteManga, "Избранная манга");
         } else if (idx == 2) {
-            renderMangaItems(new ArrayList<>(historyManga.values()), "История чтения манги (" + historyManga.size() + ")");
+            renderSavedManga(historyManga, "История чтения манги");
         } else if (idx == ON_DEVICE) {
             refreshDownloadedChapters();
         }
+    }
+
+    private void renderSavedManga(Map<String, MangaItem> saved, String label) {
+        SourceFilter source = selectedSource();
+        var visible = saved.values().stream().filter(item -> source.matches(item.source)).toList();
+        renderMangaItems(visible, label + " (" + visible.size() + ")");
     }
 
     private void refreshDownloadedChapters() {
@@ -358,13 +395,17 @@ public class MangaPanel extends JPanel {
     private void renderDownloadedChapters(List<ChapterStore.Entry> entries) {
         if (disposed || categoryTabs.getSelectedIndex() != ON_DEVICE) return;
         gridContainer.removeAll();
-        for (var entry : entries) {
+        SourceFilter source = selectedSource();
+        var visible = entries.stream().filter(entry -> source.matches(entry.metadata()
+                .getOrDefault("source", entry.metadata().getOrDefault("chapterSource", "")))).toList();
+        for (var entry : visible) {
             gridContainer.add(new DownloadedChapterCard(entry, currentTheme,
                     () -> readDownload(entries, entry), () -> removeDownload(entry)));
         }
-        long bytes = entries.stream().mapToLong(ChapterStore.Entry::bytes).sum();
-        statusLabel.setText(entries.isEmpty() ? "На устройстве пока нет скачанных глав."
-                : "Глав на устройстве: " + entries.size() + " · " + DownloadedChapterCard.formatBytes(bytes));
+        long bytes = visible.stream().mapToLong(ChapterStore.Entry::bytes).sum();
+        if (entries.isEmpty()) statusLabel.setText("На устройстве пока нет скачанных глав.");
+        else if (visible.isEmpty()) statusLabel.setText("Для выбранного источника нет скачанных глав.");
+        else statusLabel.setText("Глав на устройстве: " + visible.size() + " · " + DownloadedChapterCard.formatBytes(bytes));
         gridContainer.revalidate();
         gridContainer.repaint();
     }
@@ -433,7 +474,10 @@ public class MangaPanel extends JPanel {
         body.setOpaque(false);
         body.add(infoCard, BorderLayout.NORTH);
         chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, null, this::openChapterAtIndex,
-                downloadButton, downloadStatus, () -> returnFromDetails(ON_DEVICE));
+                downloadButton, downloadStatus, () -> {
+                    sourceModel(ON_DEVICE).setSelectedItem(SourceFilter.ALL);
+                    returnFromDetails(ON_DEVICE);
+                });
         body.add(chapterBrowser, BorderLayout.CENTER);
         updateDownloadControls(" ");
         downloadButton.addActionListener(event -> {
@@ -457,7 +501,7 @@ public class MangaPanel extends JPanel {
         currentLoadToken.incrementAndGet();
         if (category != categoryTabs.getSelectedIndex()) categoryTabs.setSelectedIndex(category);
         else if (category == 0) openCatalog();
-        else onCategoryChanged();
+        else refreshCatalog();
         mainContainer.showCard("EXPLORE", this::showSidebar);
     }
 
@@ -801,8 +845,7 @@ public class MangaPanel extends JPanel {
         gridContainer.revalidate();
         gridContainer.repaint();
 
-        String rawSource = (String) sourceSelector.getSelectedItem();
-        final String source = rawSource != null && !"Все источники".equals(rawSource) ? rawSource : "Все источники";
+        String source = selectedSource().toString();
 
         mangaSearch.start(() -> mangaService.searchMangaDetailed(query, source), result -> {
                     String message = "Найдено манги/манхвы: " + result.items().size();
@@ -833,7 +876,7 @@ public class MangaPanel extends JPanel {
         Map<String, MangaItem> savedList = section == 1 ? favoriteManga : section == 2 ? historyManga : null;
         String removeLabel = section == 1 ? "Убрать из избранного" : "Убрать из истории";
         Runnable remove = savedList == null ? null : () -> CatalogListControls.edit(this, savedList,
-                () -> savedList.remove(item.id), this::persistListState, this::onCategoryChanged);
+                () -> savedList.remove(item.id), this::persistListState, this::refreshCatalog);
         String lastRead = lastReadChapterMap.getOrDefault(item.id, "");
         String badge = item.source + " • " + item.rating + (lastRead.isEmpty() ? "" : " • Читаете: " + lastRead);
         return CatalogCard.create(item.getDisplayTitle(), badge, item.description, 125,
@@ -886,7 +929,7 @@ public class MangaPanel extends JPanel {
     private void showMangaDetails(MangaItem item, ChapterProgress resume) {
         if (disposed) return;
         flushOfflinePage();
-        closeOfflineScroll();
+        closePageScroll();
         updates.cancel();
         offlineResumeRequest.cancel();
         long version = resumeVersion;
@@ -1039,7 +1082,7 @@ public class MangaPanel extends JPanel {
     private void leaveReader() {
         stopAutoScroll();
         flushOfflinePage();
-        closeOfflineScroll();
+        closePageScroll();
         pageUrlsRequest.cancel();
         currentLoadToken.incrementAndGet();
         chapterLoading = false;
@@ -1069,15 +1112,15 @@ public class MangaPanel extends JPanel {
     private void openDownloadedChapter(int index, boolean startAtLastPage) {
         if (index < 0 || index >= readerDownloads.size()) return;
         flushOfflinePage();
-        closeOfflineScroll();
+        closePageScroll();
         currentChapterIndex = index;
         currentDownload = readerDownloads.get(index);
         currentPages = Collections.emptyList();
         currentLoadToken.incrementAndGet();
         chapterLoading = false;
         stopAutoScroll();
-        MangaOfflineScroll.Position position = startAtLastPage
-                ? new MangaOfflineScroll.Position(currentDownload.parts() - 1, 0)
+        MangaPageScroll.Position position = startAtLastPage
+                ? new MangaPageScroll.Position(currentDownload.parts() - 1, 0)
                 : savedOfflinePosition(currentDownload);
         currentPageIndex = position.page();
         offlineScrollOffset = position.offset();
@@ -1096,15 +1139,15 @@ public class MangaPanel extends JPanel {
         saveListState();
     }
 
-    private MangaOfflineScroll.Position savedOfflinePosition(ChapterStore.Entry entry) {
+    private MangaPageScroll.Position savedOfflinePosition(ChapterStore.Entry entry) {
         String saved = readerPrefs.getOrDefault(OFFLINE_PAGE + entry.key().titleId(), "");
         String prefix = entry.key().chapterId() + "\n";
-        if (!saved.startsWith(prefix)) return new MangaOfflineScroll.Position(0, 0);
+        if (!saved.startsWith(prefix)) return new MangaPageScroll.Position(0, 0);
         String[] parts = saved.substring(prefix.length()).split("\n", 2);
         int page = offlineCoordinate(parts[0], entry.parts() - 1);
         int offset = parts.length > 1
-                ? offlineCoordinate(parts[1], MangaOfflineScroll.OFFSET_SCALE - 1) : 0;
-        return new MangaOfflineScroll.Position(page, offset);
+                ? offlineCoordinate(parts[1], MangaPageScroll.OFFSET_SCALE - 1) : 0;
+        return new MangaPageScroll.Position(page, offset);
     }
 
     private static int offlineCoordinate(String value, int limit) {
@@ -1174,7 +1217,7 @@ public class MangaPanel extends JPanel {
 
     private void renderReaderPages() {
         if (disposed || chapterLoading) return;
-        closeOfflineScroll();
+        closePageScroll();
         readerCanvasPanel.removeAll();
         readerCanvasPanel.setBackground(readerBgColor);
         readerScrollPane.getViewport().setBackground(readerBgColor);
@@ -1222,7 +1265,7 @@ public class MangaPanel extends JPanel {
             return;
         }
 
-        int targetW = (alignmentMode == ALIGN_FIT_WIDTH) ? Math.max(700, readerScrollPane.getViewport().getWidth() - 20) : zoomWidth;
+        int targetW = zoomWidth;
         String offline = currentDownload == null ? "" : " · На устройстве";
 
         if (readingMode == MODE_PAGED) {
@@ -1234,24 +1277,23 @@ public class MangaPanel extends JPanel {
             addFastPageCanvas(currentPageIndex, targetW, true, token);
         } else {
             readerTitleLabel.setText("Всего страниц: " + pages + " (Webtoon лента)" + offline);
-            if (currentDownload != null) {
-                var key = currentDownload.key();
-                offlineScroll = new MangaOfflineScroll(readerScrollPane, pages,
-                        new MangaOfflineScroll.Position(currentPageIndex, offlineScrollOffset),
-                        (index, retry) -> createReaderPage(index, targetW, false, page -> retry.run()),
-                        (index, complete) -> pageLoader.load(
-                                () -> MangaOfflineChapter.readPage(offlineStore, key, index), token, complete),
-                        position -> {
+            var local = currentDownload == null ? null : currentDownload.key();
+            List<String> urls = currentPages;
+            var start = local == null ? new MangaPageScroll.Position(0, 0)
+                    : new MangaPageScroll.Position(currentPageIndex, offlineScrollOffset);
+            pageScroll = new MangaPageScroll(readerScrollPane, pages, start,
+                    (index, retry) -> createReaderPage(index, targetW, false, page -> retry.run()),
+                    (index, complete) -> requestPage(local, urls, index, token, complete),
+                    position -> {
+                        if (local != null) {
                             currentPageIndex = position.page();
                             offlineScrollOffset = position.offset();
                             rememberOfflinePage();
-                        }, () -> currentTheme);
-            } else {
-                for (int i = 0; i < pages; i++) addFastPageCanvas(i, targetW, false, token);
-            }
+                        }
+                    }, index -> pageError(local, index), () -> currentTheme);
         }
 
-        if (offlineScroll == null) {
+        if (pageScroll == null) {
             SwingUtilities.invokeLater(() -> {
                 if (!disposed && token == currentLoadToken.get()) {
                     SmoothScrollUtil.resetScroll(readerScrollPane, 0);
@@ -1265,11 +1307,11 @@ public class MangaPanel extends JPanel {
 
     private void addFastPageCanvas(int index, int targetWidth, boolean clickToTurn, int token) {
         ChapterStore.Key local = currentDownload == null ? null : currentDownload.key();
-        String url = local == null ? currentPages.get(index) : null;
+        List<String> urls = currentPages;
         MangaPageView pagePanel = createReaderPage(index, targetWidth, clickToTurn,
-                page -> loadPage(page, url, local, index, targetWidth, token));
+                page -> loadPage(page, urls, local, index, token));
         readerCanvasPanel.add(pagePanel);
-        loadPage(pagePanel, url, local, index, targetWidth, token);
+        loadPage(pagePanel, urls, local, index, token);
     }
 
     private MangaPageView createReaderPage(int index, int targetWidth, boolean clickToTurn,
@@ -1289,10 +1331,10 @@ public class MangaPanel extends JPanel {
         return pagePanel;
     }
 
-    private void closeOfflineScroll() {
-        if (offlineScroll == null) return;
-        offlineScroll.close();
-        offlineScroll = null;
+    private void closePageScroll() {
+        if (pageScroll == null) return;
+        pageScroll.close();
+        pageScroll = null;
     }
 
     private void applyCanvasBackground(Color background) {
@@ -1311,18 +1353,25 @@ public class MangaPanel extends JPanel {
         }
     }
 
-    private void loadPage(MangaPageView page, String url, ChapterStore.Key local, int index, int targetWidth, int token) {
-        Consumer<BufferedImage> complete = image -> {
+    private void loadPage(MangaPageView page, List<String> urls, ChapterStore.Key local, int index, int token) {
+        requestPage(local, urls, index, token, image -> {
             if (image != null) {
-                page.setImage(image, targetWidth, alignmentMode, dimmerOpacity, pageGap);
+                page.setImage(image);
                 readerCanvasPanel.revalidate();
             } else {
-                page.setError((local == null ? "Не удалось загрузить страницу " : "Не удалось открыть скачанную страницу ")
-                        + (index + 1), currentTheme);
+                page.setError(pageError(local, index), currentTheme);
             }
-        };
-        if (local == null) pageLoader.load(url, token, complete);
+        });
+    }
+
+    private void requestPage(ChapterStore.Key local, List<String> urls, int index, int token, Consumer<BufferedImage> complete) {
+        if (local == null) pageLoader.load(urls.get(index), token, complete);
         else pageLoader.load(() -> MangaOfflineChapter.readPage(offlineStore, local, index), token, complete);
+    }
+
+    private static String pageError(ChapterStore.Key local, int index) {
+        String message = local == null ? "Не удалось загрузить страницу " : "Не удалось открыть скачанную страницу ";
+        return message + (index + 1);
     }
 
     private static Image createSmoothThumbnail(BufferedImage src, int targetW, int targetH) {

@@ -40,7 +40,11 @@ public final class MangaPageData {
     }
 
     public static BufferedImage decode(byte[] bytes) throws IOException {
-        if (bytes == null || bytes.length > ChapterStore.MAX_PART_BYTES
+        return decode(bytes, ChapterStore.MAX_PART_BYTES);
+    }
+
+    public static BufferedImage decode(byte[] bytes, int maxBytes) throws IOException {
+        if (bytes == null || bytes.length > maxBytes
                 || ImageSizeGuard.inspect(bytes, MAX_STRIP_HEIGHT) != ImageSizeGuard.Result.ACCEPTABLE) {
             throw new IOException("Изображение страницы недоступно, повреждено или превышает допустимый размер.");
         }

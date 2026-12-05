@@ -10,10 +10,11 @@ import java.util.BitSet;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.IntFunction;
 import java.util.function.Supplier;
 
-/** Keeps offline page geometry while retaining raster images only around the viewport. */
-final class MangaOfflineScroll implements AutoCloseable {
+/** Keeps page geometry while retaining raster images only around the viewport. */
+final class MangaPageScroll implements AutoCloseable {
     static final int OFFSET_SCALE = 10_000;
 
     record Position(int page, int offset) {}
@@ -24,6 +25,7 @@ final class MangaOfflineScroll implements AutoCloseable {
     private final MangaPageView[] pages;
     private final BiConsumer<Integer, Consumer<BufferedImage>> load;
     private final Consumer<Position> savePosition;
+    private final IntFunction<String> pageError;
     private final Supplier<ThemePalette> theme;
     private final ChangeListener viewportListener = event -> viewportChanged();
     private final BitSet failed = new BitSet();
@@ -36,16 +38,18 @@ final class MangaOfflineScroll implements AutoCloseable {
     private boolean loading;
     private boolean closed;
 
-    MangaOfflineScroll(JScrollPane scrollPane, int count, Position position,
+    MangaPageScroll(JScrollPane scrollPane, int count, Position position,
                        BiFunction<Integer, Runnable, MangaPageView> create,
                        BiConsumer<Integer, Consumer<BufferedImage>> load,
-                       Consumer<Position> savePosition, Supplier<ThemePalette> theme) {
+                       Consumer<Position> savePosition, IntFunction<String> pageError,
+                       Supplier<ThemePalette> theme) {
         this.scrollPane = scrollPane;
         this.viewport = scrollPane.getViewport();
         this.canvas = (MangaReaderCanvas) viewport.getView();
         this.position = position;
         this.load = load;
         this.savePosition = savePosition;
+        this.pageError = pageError;
         this.theme = theme;
         pages = new MangaPageView[count];
         for (int i = 0; i < count; i++) {
@@ -91,8 +95,8 @@ final class MangaOfflineScroll implements AutoCloseable {
         int last = pageAt(scrollY + extent.height - 1);
         int nearbyFirst = Math.max(0, first - 1);
         int nearbyLast = Math.min(pages.length - 1, last + 1);
-        for (int i = 0; i < nearbyFirst; i++) pages[i].releaseOfflineImage();
-        for (int i = nearbyLast + 1; i < pages.length; i++) pages[i].releaseOfflineImage();
+        for (int i = 0; i < nearbyFirst; i++) pages[i].releaseImage();
+        for (int i = nearbyLast + 1; i < pages.length; i++) pages[i].releaseImage();
         if (loading) return;
         for (int i = first; i <= last; i++) if (loadIfNeeded(i)) return;
         if (nearbyFirst < first && loadIfNeeded(nearbyFirst)) return;
@@ -103,7 +107,6 @@ final class MangaOfflineScroll implements AutoCloseable {
         layingOut = true;
         try {
             extent = viewport.getExtentSize();
-            for (MangaPageView page : pages) page.layoutOfflinePage(extent.width);
             // Apply the layout before restoring the anchor, so new image heights cannot shift it.
             canvas.invalidate();
             viewport.doLayout();
@@ -139,9 +142,9 @@ final class MangaOfflineScroll implements AutoCloseable {
             loading = false;
             if (image == null) {
                 failed.set(index);
-                page.setError("Не удалось открыть скачанную страницу " + (index + 1), theme.get());
+                page.setError(pageError.apply(index), theme.get());
             } else {
-                layoutDirty = page.setOfflineImage(image) || layoutDirty;
+                layoutDirty = page.setImage(image) || layoutDirty;
             }
             refresh();
         });
@@ -151,6 +154,6 @@ final class MangaOfflineScroll implements AutoCloseable {
     @Override public void close() {
         closed = true;
         viewport.removeChangeListener(viewportListener);
-        for (MangaPageView page : pages) page.releaseOfflineImage();
+        for (MangaPageView page : pages) page.releaseImage();
     }
 }

@@ -40,6 +40,10 @@ public interface IMediaCacheService {
         return loadImageCached(urlStr, null);
     }
 
+    default BufferedImage loadMangaPageCached(String urlStr, List<String> failoverServers) {
+        return loadImageCached(urlStr, failoverServers);
+    }
+
     CachedImageInfo cacheImageToDisk(String urlStr, String subDir, String referer, int targetMaxWidth);
 
     BufferedImage downloadAndDecode(String urlStr, String referer);

@@ -7,18 +7,19 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 
 final class MangaPageView extends JPanel {
-    private static final int MAX_OFFLINE_PAGE_HEIGHT = 32_000;
+    private static final int MAX_IMAGE_HEIGHT = 32_768;
+    private static final int PLACEHOLDER_HEIGHT = 520;
     private BufferedImage image;
-    private int offlineImageWidth;
-    private int offlineImageHeight;
+    private int imageWidth;
+    private int imageHeight;
     private final int pageNumber;
     private final JLabel statusLabel;
     private JButton retryButton;
     private boolean retrying;
-    private int targetWidth;
-    private int alignmentMode;
-    private double dimmerOpacity;
-    private int pageGap;
+    private final int targetWidth;
+    private final int alignmentMode;
+    private final double dimmerOpacity;
+    private final int pageGap;
     private final boolean clickToTurn;
     private final Runnable onClickLeft;
     private final Runnable onClickRight;
@@ -39,12 +40,8 @@ final class MangaPageView extends JPanel {
 
         setLayout(new GridBagLayout());
         setOpaque(false);
-        setAlignmentX(Component.CENTER_ALIGNMENT);
-
         statusLabel = new JLabel("Загрузка стр. " + pageNumber + "...", SwingConstants.CENTER);
         statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 14));
-        setPreferredSize(new Dimension(targetWidth, 520));
-        setMaximumSize(new Dimension(Integer.MAX_VALUE, 520));
         GridBagConstraints statusPosition = new GridBagConstraints();
         statusPosition.gridy = 0;
         add(statusLabel, statusPosition);
@@ -73,38 +70,32 @@ final class MangaPageView extends JPanel {
         statusLabel.setForeground(UiColors.contrastingText(background));
     }
 
-    public void setImage(BufferedImage img, int width, int align, double dimmer, int gap) {
-        this.targetWidth = width;
-        this.alignmentMode = align;
-        this.dimmerOpacity = dimmer;
-        this.pageGap = gap;
-        showImage(img);
-        if (img != null && img.getWidth() > 0) {
-            int panelW = getWidth() > 0 ? getWidth() : width;
-            setPageSize(drawWidth(panelW), img.getWidth(), img.getHeight());
-        }
-        revalidate();
-        repaint();
-    }
-
-    boolean setOfflineImage(BufferedImage loaded) {
-        boolean newSize = offlineImageWidth != loaded.getWidth() || offlineImageHeight != loaded.getHeight();
-        offlineImageWidth = loaded.getWidth();
-        offlineImageHeight = loaded.getHeight();
-        showImage(loaded);
+    boolean setImage(BufferedImage loaded) {
+        boolean newSize = imageWidth != loaded.getWidth() || imageHeight != loaded.getHeight();
+        imageWidth = loaded.getWidth();
+        imageHeight = loaded.getHeight();
+        image = loaded;
+        retrying = false;
+        statusLabel.setVisible(false);
+        if (retryButton != null) retryButton.setVisible(false);
+        if (newSize) revalidate();
         repaint();
         return newSize;
     }
 
-    void layoutOfflinePage(int width) {
-        if (offlineImageWidth > 0) setPageSize(drawWidth(width), offlineImageWidth, offlineImageHeight);
+    @Override public Dimension getPreferredSize() {
+        int width = getWidth() > 0 ? getWidth() : targetWidth;
+        return new Dimension(targetWidth, heightForWidth(width));
+    }
+
+    int heightForWidth(int width) {
+        return imageWidth == 0 ? PLACEHOLDER_HEIGHT : scaleToWidth(width).height + pageGap;
     }
 
     boolean hasImage() { return image != null; }
 
-    void releaseOfflineImage() {
+    void releaseImage() {
         if (image == null) return;
-        image.flush();
         image = null;
         statusLabel.setText("Загрузка стр. " + pageNumber + "...");
         statusLabel.setCursor(Cursor.getDefaultCursor());
@@ -112,28 +103,14 @@ final class MangaPageView extends JPanel {
         repaint();
     }
 
-    private void showImage(BufferedImage loaded) {
-        image = loaded;
-        retrying = false;
-        statusLabel.setVisible(false);
-        if (retryButton != null) retryButton.setVisible(false);
-    }
-
-    private void setPageSize(int drawWidth, int imageWidth, int imageHeight) {
-        int height = (int) Math.round((double) imageHeight * drawWidth / imageWidth) + pageGap;
-        if (offlineImageWidth > 0) {
-            height = Math.max(1, height);
-            setMinimumSize(new Dimension(0, height));
-        }
-        setPreferredSize(new Dimension(drawWidth, height));
-        setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
-    }
-
-    private int drawWidth(int panelWidth) {
-        int width = alignmentMode == MangaPanel.ALIGN_FIT_WIDTH ? panelWidth : Math.min(panelWidth, targetWidth);
-        if (offlineImageWidth == 0) return width;
+    private Dimension scaleToWidth(int availableWidth) {
+        int width = alignmentMode == MangaPanel.ALIGN_FIT_WIDTH
+                ? availableWidth : Math.min(availableWidth, targetWidth);
         // A very tall, narrow image must still fit in Swing's integer scroll range.
-        return Math.min(width, MAX_OFFLINE_PAGE_HEIGHT * offlineImageWidth / offlineImageHeight);
+        int maxWidth = (int) ((long) MAX_IMAGE_HEIGHT * imageWidth / imageHeight);
+        width = Math.max(1, Math.min(width, maxWidth));
+        int height = Math.max(1, (int) Math.round((double) imageHeight * width / imageWidth));
+        return new Dimension(width, height);
     }
 
     void setError(String msg, ThemePalette theme) {
@@ -172,25 +149,21 @@ final class MangaPageView extends JPanel {
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        if (image != null && image.getWidth() > 0) {
+        if (image != null && getWidth() > 0) {
             Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_SPEED);
-
-            int panelW = getWidth();
-            int drawW = drawWidth(panelW);
-            int drawH = (int) Math.round((double) image.getHeight() * drawW / image.getWidth());
-
-            int drawX = (alignmentMode == MangaPanel.ALIGN_LEFT) ? 0 : Math.max(0, (panelW - drawW) / 2);
-            int drawY = 0;
-
-            g2.drawImage(image, drawX, drawY, drawW, drawH, null);
-
-            if (dimmerOpacity > 0.0) {
-                g2.setColor(new Color(0, 0, 0, (int) Math.min(240, dimmerOpacity * 255)));
-                g2.fillRect(drawX, drawY, drawW, drawH);
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_SPEED);
+                Dimension size = scaleToWidth(getWidth());
+                int x = alignmentMode == MangaPanel.ALIGN_LEFT ? 0 : (getWidth() - size.width) / 2;
+                g2.drawImage(image, x, 0, size.width, size.height, null);
+                if (dimmerOpacity > 0.0) {
+                    g2.setColor(new Color(0, 0, 0, (int) Math.min(240, dimmerOpacity * 255)));
+                    g2.fillRect(x, 0, size.width, size.height);
+                }
+            } finally {
+                g2.dispose();
             }
-            g2.dispose();
         }
     }
 }
