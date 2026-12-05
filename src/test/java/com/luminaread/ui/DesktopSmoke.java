@@ -12,6 +12,7 @@ import com.luminaread.service.MangaService;
 import com.luminaread.service.OnlineCatalogService;
 import com.luminaread.service.RanobeService;
 import com.luminaread.service.TtsService;
+import com.luminaread.service.offline.ChapterStore;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -20,6 +21,7 @@ import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 
+import javax.imageio.ImageIO;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -58,7 +60,9 @@ import java.awt.event.MouseWheelEvent;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
 import java.beans.PropertyChangeListener;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -66,6 +70,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /** Visible-frame smoke scenario, run separately from the headless unit suite with an isolated profile. */
@@ -86,9 +91,20 @@ public final class DesktopSmoke {
     public static void main(String[] args) throws Exception {
         if (GraphicsEnvironment.isHeadless()) throw new AssertionError("Desktop display required");
         Path profile = Path.of(System.getProperty("user.home"));
-        require(Files.isDirectory(profile) && !Files.exists(profile.resolve(".luminaread")), "Use an empty profile");
+        var flags = List.of(args);
+        boolean saveOffline = flags.contains("--offline-save");
+        boolean resumeOffline = flags.contains("--offline-resume");
+        require(Files.isDirectory(profile) && (resumeOffline || !Files.exists(profile.resolve(".luminaread"))),
+                "Use an empty profile");
         UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
         ModernUiFactory.installGlobalUiFonts();
+
+        if (saveOffline || resumeOffline) {
+            boolean scrollOffline = flags.contains("--offline-scroll");
+            verifyOfflineChapters(null, profile, resumeOffline ? OfflineRun.RESUME : OfflineRun.SAVE, scrollOffline);
+            System.out.println(resumeOffline ? "Offline restart smoke passed" : "Offline positions saved");
+            return;
+        }
 
         var storage = new PausableLibrary();
         storage.getSettings().setReadingMode(ReaderSettings.ReadingMode.PAGED);
@@ -213,6 +229,7 @@ public final class DesktopSmoke {
             String mergedBookId = verifyMergeDialog(windows[0], storage, profile);
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
+            verifyOfflineChapters(windows[0], profile, OfflineRun.OPEN, false);
             String textPdfId = verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"));
             String ocrId = List.of(args).contains("--check-ocr") ? verifyOcrPdf(windows[0], storage, profile) : null;
             String pdfId = verifyPdfViewer(windows[0], storage, profile);
@@ -1100,6 +1117,168 @@ public final class DesktopSmoke {
                 if (catalog[0] != null) catalog[0].dispose();
             });
         }
+    }
+
+    private enum OfflineRun { OPEN, SAVE, RESUME }
+
+    private static void verifyOfflineChapters(MainWindow owner, Path profile, OfflineRun run, boolean scroll)
+            throws Exception {
+        Path mangaRoot = profile.resolve("smoke-offline-manga");
+        Path ranobeRoot = profile.resolve("smoke-offline-ranobe");
+        String mangaId = "manga-offline";
+        String novelId = "ranobe-offline";
+        String marker = "A novel chapter available without the internet.";
+        if (run != OfflineRun.RESUME) {
+            var image = new ByteArrayOutputStream();
+            require(ImageIO.write(new BufferedImage(24, 36, BufferedImage.TYPE_INT_RGB), "png", image), "PNG test fixture");
+            new ChapterStore(mangaRoot).save(new ChapterStore.Key(mangaId, "chapter-1"), "Manga offline",
+                    "Глава 1", Map.of("number", "1", "source", "MangaDex", "chapterSource", "MangaDex", "language", "ru"),
+                    output -> {
+                        output.add(image.toByteArray());
+                        output.add(image.toByteArray());
+                    });
+            String html = "<p>" + marker + "</p>" + "<p>Other text from the same novel.</p>".repeat(180);
+            new ChapterStore(ranobeRoot).save(new ChapterStore.Key(novelId, "chapter-1"), "Novel offline",
+                    "Глава 1", Map.of("number", "1", "volume", "1"),
+                    output -> output.add(html.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        var networkCalls = new AtomicInteger();
+        var mangaSource = new MangaService() {
+            @Override public List<MangaChapter> fetchChapters(MangaItem item) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline manga catalog accessed the network");
+            }
+
+            @Override public List<String> fetchPageUrls(MangaChapter chapter) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline manga pages accessed the network");
+            }
+
+            @Override public BufferedImage loadImageCached(String url) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline manga image accessed the network");
+            }
+        };
+        var ranobeSource = new RanobeService() {
+            @Override public List<RanobeChapter> fetchChapters(String id) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline novel catalog accessed the network");
+            }
+
+            @Override public RanobeChapterContent fetchChapterContent(
+                    com.luminaread.model.ranobe.RanobeChapter chapter, String id) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline novel text accessed the network");
+            }
+        };
+
+        JDialog[] window = new JDialog[1];
+        MangaPanel[] manga = new MangaPanel[1];
+        RanobePanel[] ranobe = new RanobePanel[1];
+        try {
+            onEdt(() -> {
+                manga[0] = new MangaPanel(null, mangaSource, false, new ChapterStore(mangaRoot));
+                manga[0].setAnimationsEnabled(false);
+                ranobe[0] = new RanobePanel(null, ranobeSource, false, url -> {
+                    networkCalls.incrementAndGet();
+                    throw new AssertionError("Offline novel artwork accessed the network");
+                }, new ChapterStore(ranobeRoot));
+                ranobe[0].setAnimationsEnabled(false);
+                window[0] = new JDialog(owner);
+                window[0].setContentPane(manga[0]);
+                window[0].setSize(950, 580);
+                window[0].setLocationRelativeTo(owner);
+                window[0].setVisible(true);
+                if (run == OfflineRun.RESUME) require(manga[0].resumeReading(mangaId), "resume manga");
+                else find(manga[0], JComboBox.class).setSelectedItem("На устройстве");
+            });
+            if (run != OfflineRun.RESUME) openDownloaded(manga[0], "manga");
+            await(() -> {
+                var page = find(manga[0], MangaPageView.class);
+                return page != null && page.isShowing() && !find(page, JLabel.class).isVisible();
+            }, "decode downloaded manga page");
+            if (scroll) checkMangaScroll(manga[0], run == OfflineRun.RESUME);
+            else {
+                if (run == OfflineRun.SAVE) turnOfflinePage(manga[0]);
+                if (run != OfflineRun.OPEN) await(() -> showsPageTwo(manga[0]), "manga position on page 2");
+            }
+
+            onEdt(() -> {
+                window[0].setContentPane(ranobe[0]);
+                window[0].validate();
+                if (run == OfflineRun.RESUME) require(ranobe[0].resumeReading(novelId), "resume novel");
+                else find(ranobe[0], JComboBox.class).setSelectedItem("На устройстве");
+            });
+            if (run != OfflineRun.RESUME) openDownloaded(ranobe[0], "novel");
+            await(() -> {
+                var reader = find(ranobe[0], JEditorPane.class);
+                String text = run == OfflineRun.RESUME && !scroll ? "Other text from the same novel" : marker;
+                return reader != null && reader.isShowing() && reader.getText().contains(text);
+            }, "read downloaded novel text");
+            if (scroll) checkNovelScroll(ranobe[0], run == OfflineRun.RESUME);
+            else {
+                if (run == OfflineRun.SAVE) turnOfflinePage(ranobe[0]);
+                if (run != OfflineRun.OPEN) await(() -> showsPageTwo(ranobe[0]), "novel position on page 2");
+            }
+            require(networkCalls.get() == 0, "Opening downloaded chapters caused a network request");
+            var flush = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<Void>>();
+            onEdt(() -> flush.set(java.util.concurrent.CompletableFuture.allOf(manga[0].flushPreferences(),
+                    ranobe[0].flushPreferences())));
+            flush.get().get(5, TimeUnit.SECONDS);
+        } finally {
+            onEdt(() -> {
+                if (manga[0] != null) manga[0].disposeResources();
+                if (ranobe[0] != null) ranobe[0].disposeResources();
+                if (window[0] != null) window[0].dispose();
+            });
+        }
+    }
+
+    private static void openDownloaded(Container panel, String type) throws Exception {
+        await(() -> find(panel, DownloadedChapterCard.class) != null, "list downloaded " + type);
+        onEdt(() -> button(find(panel, DownloadedChapterCard.class), "Читать").doClick());
+    }
+
+    private static void turnOfflinePage(Container panel) throws Exception {
+        onEdt(() -> button(panel, "📖 Постранично").doClick());
+        var next = find(panel, JButton.class, "Следующая страница");
+        await(next::isShowing, "show offline page controls");
+        onEdt(next::doClick);
+    }
+
+    private static void checkMangaScroll(MangaPanel panel, boolean resume) throws Exception {
+        var canvas = find(panel, MangaReaderCanvas.class);
+        var viewport = (JViewport) canvas.getParent();
+        await(() -> canvas.getComponentCount() == 2 && ((MangaPageView) canvas.getComponent(1)).hasImage(),
+                "lay out second manga page");
+        var second = (MangaPageView) canvas.getComponent(1);
+        if (!resume) onEdt(() -> viewport.setViewPosition(new java.awt.Point(0, second.getY() + second.getHeight() / 4)));
+        await(() -> {
+            int offset = viewport.getViewPosition().y - second.getY();
+            return offset > second.getHeight() / 5 && offset < second.getHeight() / 3;
+        }, "manga scroll position on page 2");
+    }
+
+    private static void checkNovelScroll(RanobePanel panel, boolean resume) throws Exception {
+        var reader = find(panel, JEditorPane.class);
+        var scroll = (JScrollPane) SwingUtilities.getAncestorOfClass(JScrollPane.class, reader);
+        var bar = scroll.getVerticalScrollBar();
+        await(() -> bar.getMaximum() - bar.getVisibleAmount() > 200, "lay out the novel text");
+        if (!resume) onEdt(() -> bar.setValue((bar.getMaximum() - bar.getVisibleAmount()) / 2));
+        await(() -> {
+            double fraction = (double) bar.getValue() / (bar.getMaximum() - bar.getVisibleAmount());
+            return fraction > 0.48 && fraction < 0.52;
+        }, "novel scroll position halfway through the chapter");
+    }
+
+    private static boolean showsPageTwo(Container root) {
+        for (Component component : root.getComponents()) {
+            if (component instanceof JLabel label && label.isShowing() && label.getText() != null
+                    && label.getText().startsWith("Стр. 2 / ")) return true;
+            if (component instanceof Container child && showsPageTwo(child)) return true;
+        }
+        return false;
     }
 
     private static void verifyAndSelectFavorites(Container panel) {

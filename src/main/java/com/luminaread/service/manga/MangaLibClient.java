@@ -131,9 +131,10 @@ public class MangaLibClient {
                         if (num.isEmpty()) num = str(c.get("item_number"));
                         if (num.isEmpty()) continue;
                         String chTitle = str(c.get("name"));
-                        String branchId = firstOpenBranchId(c.get("branches"));
-                        String chId = slugUrl + "|" + vol + "|" + num + "|" + branchId;
-                        chapters.add(new MangaChapter(chId, vol, num, chTitle, "ru", MGL_SOURCE));
+                        Branch branch = selectBranch(c.get("branches"));
+                        String chId = slugUrl + "|" + vol + "|" + num + "|" + branch.id();
+                        boolean availableOffline = branch.availableOffline() && !explicitlyRestricted(c);
+                        chapters.add(new MangaChapter(chId, vol, num, chTitle, "ru", MGL_SOURCE, availableOffline));
                     }
                 }
             }
@@ -151,19 +152,29 @@ public class MangaLibClient {
     }
 
     public List<String> fetchPageUrls(String chapterId) {
+        return fetchPageUrls(chapterId, false);
+    }
+
+    public List<String> fetchDownloadPageUrls(MangaChapter chapter) {
+        if (chapter == null) return List.of();
+        if (!chapter.availableOffline) throw new IllegalStateException("Глава закрыта источником.");
+        return fetchPageUrls(chapter.id, true);
+    }
+
+    private List<String> fetchPageUrls(String chapterId, boolean complete) {
         List<String> pages = new ArrayList<>();
         if (chapterId == null || chapterId.isBlank()) return pages;
         try {
-            ensureServersDiscovered();
+            if (!complete) ensureServersDiscovered();
             String[] parts = chapterId.split("\\|", -1);
             String slugUrl = parts.length > 0 ? parts[0] : "";
             String vol = parts.length > 1 ? parts[1] : "";
             String num = parts.length > 2 ? parts[2] : "";
             String branch = parts.length > 3 ? parts[3] : "";
 
-            List<String> relPaths = fetchRelPaths(slugUrl, num, vol, branch);
-            if (relPaths.isEmpty() && !branch.isEmpty()) {
-                relPaths = fetchRelPaths(slugUrl, num, vol, "");
+            List<String> relPaths = fetchRelPaths(slugUrl, num, vol, branch, complete);
+            if (!complete && relPaths.isEmpty() && !branch.isEmpty()) {
+                relPaths = fetchRelPaths(slugUrl, num, vol, "", false);
             }
 
             if (!relPaths.isEmpty()) {
@@ -179,28 +190,31 @@ public class MangaLibClient {
         return pages;
     }
 
-    private List<String> fetchRelPaths(String slugUrl, String num, String vol, String branch) {
-        List<String> rel = new ArrayList<>();
+    private List<String> fetchRelPaths(String slugUrl, String num, String vol, String branch, boolean complete) {
         try {
             String path = "/manga/" + slashEncode(slugUrl) + "/chapter?number=" + urlEnc(num) + "&volume=" + urlEnc(vol);
             if (branch != null && !branch.isEmpty()) path += "&branch_id=" + urlEnc(branch);
-            String json = httpGetWithFailover(path, true);
-            Object root = Json.parse(json);
-            if (!(root instanceof Map)) return rel;
-            Object dataObj = ((Map<?, ?>) root).get("data");
-            if (!(dataObj instanceof Map)) return rel;
-            Object pagesObj = ((Map<?, ?>) dataObj).get("pages");
-            if (!(pagesObj instanceof List)) return rel;
-            for (Object p : (List<?>) pagesObj) {
-                if (p instanceof Map) {
-                    String u = str(((Map<?, ?>) p).get("url"));
-                    if (!u.isEmpty()) rel.add(u);
-                }
-            }
+            String json = complete ? executeGet(MGL_API_PRIMARY + path, true) : httpGetWithFailover(path, true);
+            return parsePagePaths(Json.parse(json), complete);
         } catch (Exception ex) {
             throw new IllegalStateException("Не удалось получить страницы MangaLib", ex);
         }
-        return rel;
+    }
+
+    static List<String> parsePagePaths(Object root, boolean complete) throws IOException {
+        List<String> paths = new ArrayList<>();
+        if (!(root instanceof Map<?, ?> response) || !(response.get("data") instanceof Map<?, ?> data)) return paths;
+        if (complete && explicitlyRestricted(data)) throw new IOException("Глава закрыта источником.");
+        if (!(data.get("pages") instanceof List<?> pages)) return paths;
+        for (Object page : pages) {
+            Object value = page instanceof Map<?, ?> details ? details.get("url") : null;
+            if (complete && (!(value instanceof String path) || path.isBlank())) {
+                throw new IOException("MangaLib вернул неполный список страниц главы");
+            }
+            String path = str(value);
+            if (!path.isEmpty()) paths.add(path);
+        }
+        return paths;
     }
 
     private void ensureServersDiscovered() {
@@ -308,23 +322,27 @@ public class MangaLibClient {
         return "★ —";
     }
 
-    private static String firstOpenBranchId(Object branchesObj) {
-        if (branchesObj instanceof List) {
-            String firstAny = null;
-            for (Object b : (List<?>) branchesObj) {
-                if (b instanceof Map) {
-                    Map<?, ?> bm = (Map<?, ?>) b;
-                    String bid = str(bm.get("branch_id"));
-                    if (bid.isEmpty()) bid = str(bm.get("id"));
-                    if (bid.isEmpty()) continue;
-                    Object open = bm.get("is_open");
-                    if (open == null || Boolean.TRUE.equals(open)) return bid;
-                    if (firstAny == null) firstAny = bid;
-                }
+    record Branch(String id, boolean availableOffline) {}
+
+    static Branch selectBranch(Object value) {
+        if (value instanceof List<?> branches) {
+            String firstClosed = null;
+            for (Object branch : branches) {
+                if (!(branch instanceof Map<?, ?> fields)) continue;
+                String id = str(fields.get("branch_id"));
+                if (id.isEmpty()) id = str(fields.get("id"));
+                if (id.isEmpty()) continue;
+                Object open = fields.get("is_open");
+                if (open == null || Boolean.TRUE.equals(open)) return new Branch(id, !explicitlyRestricted(fields));
+                if (firstClosed == null) firstClosed = id;
             }
-            if (firstAny != null) return firstAny;
+            if (firstClosed != null) return new Branch(firstClosed, false);
         }
-        return "";
+        return new Branch("", true);
+    }
+
+    private static boolean explicitlyRestricted(Map<?, ?> fields) {
+        return Boolean.FALSE.equals(fields.get("is_open")) || Boolean.TRUE.equals(fields.get("is_paid"));
     }
 
     private static String docText(Object node) {

@@ -9,6 +9,7 @@ import com.luminaread.util.HtmlSanitizer;
 import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
+import java.io.IOException;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -168,11 +169,11 @@ public class RanobeLibClient {
                 if (num.isEmpty()) continue;
 
                 String chTitle = str(c.get("name"));
-                String branchId = extractFirstOpenBranchId(c.get("branches"));
+                Branch branch = selectBranch(c.get("branches"));
                 String teamName = extractFirstTeamName(c.get("branches"));
-                String chId = slugUrl + "|" + vol + "|" + num + "|" + branchId;
-
-                chapters.add(new RanobeChapter(chId, vol, num, chTitle, branchId, teamName));
+                String chId = slugUrl + "|" + vol + "|" + num + "|" + branch.id();
+                boolean availableOffline = branch.availableOffline() && !explicitlyRestricted(c);
+                chapters.add(new RanobeChapter(chId, vol, num, chTitle, branch.id(), teamName, availableOffline));
             }
         } catch (CancellationException ex) {
             throw ex;
@@ -183,7 +184,16 @@ public class RanobeLibClient {
     }
 
     public RanobeChapterContent fetchChapterContent(RanobeChapter chapter, String slugUrl) throws Exception {
+        return fetchChapter(chapter, slugUrl, false);
+    }
+
+    public RanobeChapterContent fetchChapterTextForOffline(RanobeChapter chapter, String slugUrl) throws Exception {
+        return fetchChapter(chapter, slugUrl, true);
+    }
+
+    private RanobeChapterContent fetchChapter(RanobeChapter chapter, String slugUrl, boolean textOnly) throws Exception {
         if (chapter == null) throw new IllegalArgumentException("Глава не выбрана.");
+        if (textOnly && !chapter.availableOffline) throw new IOException("Глава закрыта источником.");
 
         String cleanSlug = slugUrl;
         if (cleanSlug == null || cleanSlug.isEmpty()) {
@@ -197,31 +207,32 @@ public class RanobeLibClient {
             path += "&branch_id=" + urlEnc(chapter.branchId);
         }
 
-        String json = executeGetWithFailover(path);
+        // Offline copies use the primary source's access decision, including an HTTP denial.
+        String json = textOnly ? executeGet(primaryApiUrl + path) : executeGetWithFailover(path);
         Object root = Json.parse(json);
-        if (!(root instanceof Map)) throw new Exception("Некорректный ответ сервера при загрузке главы.");
+        if (!(root instanceof Map)) throw new IOException("Некорректный ответ сервера при загрузке главы.");
         Object dataObj = ((Map<?, ?>) root).get("data");
         if (!(dataObj instanceof Map)) throw new Exception("Текст главы не найден на сервере.");
         Map<?, ?> d = (Map<?, ?>) dataObj;
+        if (textOnly && explicitlyRestricted(d)) throw new IOException("Глава закрыта источником.");
 
         String chTitle = str(d.get("name"));
         if (chTitle.isEmpty()) chTitle = chapter.title;
 
-        List<String> illustrations = new ArrayList<>();
-        Set<String> renderedImages = new HashSet<>();
+        ChapterImages images = textOnly ? null : new ChapterImages(new ArrayList<>(), new HashSet<>());
 
         Object contentObj = d.get("content");
         String docHtml = "";
 
         if (contentObj instanceof Map || contentObj instanceof List) {
-            docHtml = docToHtml(contentObj, illustrations, renderedImages);
+            docHtml = docToHtml(contentObj, images);
         } else if (contentObj instanceof String) {
             String strContent = ((String) contentObj).trim();
             if (strContent.startsWith("{") || strContent.startsWith("[")) {
                 try {
                     Object parsed = Json.parse(strContent);
                     if (parsed instanceof Map || parsed instanceof List) {
-                        docHtml = docToHtml(parsed, illustrations, renderedImages);
+                        docHtml = docToHtml(parsed, images);
                     }
                 } catch (IllegalArgumentException ex) {
                     java.util.logging.Logger.getLogger(RanobeLibClient.class.getName()).fine(
@@ -230,7 +241,7 @@ public class RanobeLibClient {
             }
             if (docHtml.isEmpty()) {
                 if (strContent.contains("<p") || strContent.contains("<div") || strContent.contains("<br")) {
-                    docHtml = processHtmlImages(strContent, illustrations, renderedImages);
+                    docHtml = textOnly ? strContent : processHtmlImages(strContent, images.urls(), images.rendered());
                 } else if (!strContent.isEmpty()) {
                     StringBuilder sb = new StringBuilder();
                     String[] lines = strContent.split("\r?\n");
@@ -245,7 +256,7 @@ public class RanobeLibClient {
             }
         }
 
-        if (docHtml.isEmpty()) {
+        if (docHtml.isEmpty() && !textOnly) {
             String altText = docText(contentObj);
             if (!altText.isEmpty()) {
                 StringBuilder sb = new StringBuilder();
@@ -257,6 +268,13 @@ public class RanobeLibClient {
             }
         }
 
+        if (textOnly) {
+            return new RanobeChapterContent(chTitle, chapter.volume, chapter.number, docHtml,
+                    HtmlSanitizer.htmlToPlainText(docHtml), List.of());
+        }
+
+        var illustrations = images.urls();
+        var renderedImages = images.rendered();
         Object attObj = d.get("attachments");
         if (attObj instanceof List) {
             for (Object a : (List<?>) attObj) {
@@ -293,9 +311,7 @@ public class RanobeLibClient {
         if (finalHtml.isEmpty()) {
             finalHtml = "<p><em>Текст данной главы отсутствует или находится в обработке.</em></p>";
         }
-
         finalHtml = finalHtml.replaceAll("<p>\\s*</p>", "");
-
         String plainText = HtmlSanitizer.htmlToPlainText(finalHtml);
 
         return new RanobeChapterContent(chTitle, chapter.volume, chapter.number,
@@ -325,17 +341,21 @@ public class RanobeLibClient {
     }
 
     public static String docToHtml(Object node, List<String> illustrations, Set<String> renderedImages) {
+        return docToHtml(node, new ChapterImages(illustrations, renderedImages));
+    }
+
+    private static String docToHtml(Object node, ChapterImages images) {
         if (node == null) return "";
         StringBuilder sb = new StringBuilder();
-        renderDocNode(node, sb, illustrations, renderedImages);
+        renderDocNode(node, sb, images);
         return sb.toString().trim();
     }
 
-    private static void renderDocNode(Object node, StringBuilder out, List<String> illustrations, Set<String> renderedImages) {
+    private static void renderDocNode(Object node, StringBuilder out, ChapterImages images) {
         if (node == null) return;
         if (node instanceof List) {
             for (Object child : (List<?>) node) {
-                renderDocNode(child, out, illustrations, renderedImages);
+                renderDocNode(child, out, images);
             }
             return;
         }
@@ -354,12 +374,12 @@ public class RanobeLibClient {
 
         if ("doc".equals(type)) {
             if (contentObj != null) {
-                renderDocNode(contentObj, out, illustrations, renderedImages);
+                renderDocNode(contentObj, out, images);
             }
         } else if ("paragraph".equals(type)) {
             StringBuilder pBuf = new StringBuilder();
             if (contentObj != null) {
-                renderInlineNodes(contentObj, pBuf, illustrations, renderedImages);
+                renderInlineNodes(contentObj, pBuf, images);
             }
             String pContent = pBuf.toString().trim();
             if (!pContent.isEmpty()) {
@@ -381,7 +401,7 @@ public class RanobeLibClient {
             if (level > 4) level = 4;
             StringBuilder hBuf = new StringBuilder();
             if (contentObj != null) {
-                renderInlineNodes(contentObj, hBuf, illustrations, renderedImages);
+                renderInlineNodes(contentObj, hBuf, images);
             }
             String hText = hBuf.toString().trim();
             if (!hText.isEmpty()) {
@@ -390,45 +410,45 @@ public class RanobeLibClient {
         } else if ("blockquote".equals(type)) {
             out.append("<blockquote>\n");
             if (contentObj != null) {
-                renderDocNode(contentObj, out, illustrations, renderedImages);
+                renderDocNode(contentObj, out, images);
             }
             out.append("</blockquote>\n");
         } else if ("bulletlist".equals(type) || "bullet_list".equals(type)) {
             out.append("<ul>\n");
-            if (contentObj != null) renderDocNode(contentObj, out, illustrations, renderedImages);
+            if (contentObj != null) renderDocNode(contentObj, out, images);
             out.append("</ul>\n");
         } else if ("orderedlist".equals(type) || "ordered_list".equals(type)) {
             out.append("<ol>\n");
-            if (contentObj != null) renderDocNode(contentObj, out, illustrations, renderedImages);
+            if (contentObj != null) renderDocNode(contentObj, out, images);
             out.append("</ol>\n");
         } else if ("listitem".equals(type) || "list_item".equals(type)) {
             out.append("<li>");
-            if (contentObj != null) renderDocNode(contentObj, out, illustrations, renderedImages);
+            if (contentObj != null) renderDocNode(contentObj, out, images);
             out.append("</li>\n");
         } else if ("codeblock".equals(type) || "code_block".equals(type)) {
             StringBuilder cBuf = new StringBuilder();
-            if (contentObj != null) renderInlineNodes(contentObj, cBuf, illustrations, renderedImages);
+            if (contentObj != null) renderInlineNodes(contentObj, cBuf, images);
             out.append("<pre><code>").append(cBuf).append("</code></pre>\n");
         } else if ("horizontalrule".equals(type) || "rule".equals(type)) {
             out.append("<hr/>\n");
         } else if ("hardbreak".equals(type)) {
             out.append("<br/>");
-        } else if ("image".equals(type)) {
-            renderImageBlock(attrs, out, illustrations, renderedImages);
+        } else if ("image".equals(type) && images != null) {
+            renderImageBlock(attrs, out, images.urls(), images.rendered());
         } else if ("text".equals(type)) {
             renderTextNode(map, out);
         } else {
             if (contentObj != null) {
-                renderDocNode(contentObj, out, illustrations, renderedImages);
+                renderDocNode(contentObj, out, images);
             }
         }
     }
 
-    private static void renderInlineNodes(Object node, StringBuilder out, List<String> illustrations, Set<String> renderedImages) {
+    private static void renderInlineNodes(Object node, StringBuilder out, ChapterImages images) {
         if (node == null) return;
         if (node instanceof List) {
             for (Object item : (List<?>) node) {
-                renderInlineNodes(item, out, illustrations, renderedImages);
+                renderInlineNodes(item, out, images);
             }
             return;
         }
@@ -444,15 +464,15 @@ public class RanobeLibClient {
             renderTextNode(map, out);
         } else if ("hardbreak".equals(type)) {
             out.append("<br/>");
-        } else if ("image".equals(type)) {
+        } else if ("image".equals(type) && images != null) {
             out.append("</p>");
             Map<?, ?> attrs = (map.get("attrs") instanceof Map) ? (Map<?, ?>) map.get("attrs") : null;
-            renderImageBlock(attrs, out, illustrations, renderedImages);
+            renderImageBlock(attrs, out, images.urls(), images.rendered());
             out.append("<p>");
         } else {
             Object content = map.get("content");
             if (content != null) {
-                renderInlineNodes(content, out, illustrations, renderedImages);
+                renderInlineNodes(content, out, images);
             }
         }
     }
@@ -623,23 +643,29 @@ public class RanobeLibClient {
         }
     }
 
-    private static String extractFirstOpenBranchId(Object branchesObj) {
-        if (branchesObj instanceof List) {
-            String firstAny = null;
-            for (Object b : (List<?>) branchesObj) {
-                if (b instanceof Map) {
-                    Map<?, ?> bm = (Map<?, ?>) b;
-                    String bid = str(bm.get("branch_id"));
-                    if (bid.isEmpty()) bid = str(bm.get("id"));
-                    if (bid.isEmpty()) continue;
-                    Object open = bm.get("is_open");
-                    if (open == null || Boolean.TRUE.equals(open)) return bid;
-                    if (firstAny == null) firstAny = bid;
-                }
+    private record ChapterImages(List<String> urls, Set<String> rendered) {}
+
+    private record Branch(String id, boolean availableOffline) {}
+
+    private static Branch selectBranch(Object branchesObj) {
+        if (branchesObj instanceof List<?> branches) {
+            String firstClosed = null;
+            for (Object branch : branches) {
+                if (!(branch instanceof Map<?, ?> fields)) continue;
+                String id = str(fields.get("branch_id"));
+                if (id.isEmpty()) id = str(fields.get("id"));
+                if (id.isEmpty()) continue;
+                Object open = fields.get("is_open");
+                if (open == null || Boolean.TRUE.equals(open)) return new Branch(id, true);
+                if (firstClosed == null) firstClosed = id;
             }
-            if (firstAny != null) return firstAny;
+            if (firstClosed != null) return new Branch(firstClosed, false);
         }
-        return "";
+        return new Branch("", true);
+    }
+
+    private static boolean explicitlyRestricted(Map<?, ?> fields) {
+        return Boolean.FALSE.equals(fields.get("is_open")) || Boolean.TRUE.equals(fields.get("is_paid"));
     }
 
     private static String extractFirstTeamName(Object branchesObj) {

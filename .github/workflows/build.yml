@@ -97,6 +97,34 @@ jobs:
           } finally {
             Remove-Item -LiteralPath $profile.FullName -Recurse -Force
           }
+      - name: Restore offline reading positions after restarting Java
+        timeout-minutes: 2
+        shell: pwsh
+        run: |
+          $profiles = New-Item -ItemType Directory -Path (
+            Join-Path ([IO.Path]::GetTempPath()) ("luminaread-offline-" + [Guid]::NewGuid())
+          )
+          try {
+            $separator = [IO.Path]::PathSeparator
+            $classpath = "target/test-classes" + $separator + "target/LuminaRead.jar"
+            foreach ($mode in @("paged", "scroll")) {
+              $profile = New-Item -ItemType Directory -Path (Join-Path $profiles.FullName $mode)
+              $javaArgs = @("-Duser.home=$($profile.FullName)", "-Djava.awt.headless=false",
+                "-Dhttps.proxyHost=127.0.0.1", "-Dhttps.proxyPort=1", "-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=1",
+                "-cp", $classpath, "com.luminaread.ui.DesktopSmoke")
+              if ($mode -eq "scroll") { $javaArgs += "--offline-scroll" }
+              foreach ($phase in @("--offline-save", "--offline-resume")) {
+                if ($IsLinux) {
+                  & xvfb-run -a -s "-screen 0 1920x1080x24" java @javaArgs $phase
+                } else {
+                  & java @javaArgs $phase
+                }
+                if ($LASTEXITCODE -ne 0) { throw "Offline smoke failed in $mode $phase with exit code $LASTEXITCODE" }
+              }
+            }
+          } finally {
+            Remove-Item -LiteralPath $profiles.FullName -Recurse -Force
+          }
       - name: Upload the tested desktop JAR
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && matrix.os == 'ubuntu-latest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

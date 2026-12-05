@@ -122,40 +122,46 @@ public class MangaDexClient {
     }
 
     public List<String> fetchPageUrls(MangaChapter chapter) {
-        List<String> pages = new ArrayList<>();
-        if (chapter == null) return pages;
+        return fetchPageUrls(chapter, false);
+    }
+
+    public List<String> fetchDownloadPageUrls(MangaChapter chapter) {
+        return fetchPageUrls(chapter, true);
+    }
+
+    private List<String> fetchPageUrls(MangaChapter chapter, boolean complete) {
+        if (chapter == null) return new ArrayList<>();
         try {
             String json = httpGet("https://api.mangadex.org/at-home/server/" + chapter.id);
-            Object root = Json.parse(json);
-            if (root instanceof Map) {
-                Map<?, ?> rootMap = (Map<?, ?>) root;
-                String baseUrl = str(rootMap.get("baseUrl"));
-                Object chObj = rootMap.get("chapter");
-                if (chObj instanceof Map) {
-                    Map<?, ?> chMap = (Map<?, ?>) chObj;
-                    String hash = str(chMap.get("hash"));
-                    Object saverObj = chMap.get("dataSaver");
-                    Object fullObj = chMap.get("data");
-                    List<?> saver = saverObj instanceof List ? (List<?>) saverObj : null;
-                    List<?> full = fullObj instanceof List ? (List<?>) fullObj : null;
-
-                    String mode = "/data-saver/";
-                    List<?> files = (saver != null && !saver.isEmpty()) ? saver : full;
-                    if (files == null || files.isEmpty()) {
-                        files = full;
-                        mode = "/data/";
-                    }
-                    if (files != null) {
-                        for (Object f : files) {
-                            pages.add(baseUrl + mode + hash + "/" + str(f));
-                        }
-                    }
-                }
-            }
+            return parsePageUrls(Json.parse(json), complete);
         } catch (Exception ex) {
             throw new IllegalStateException("Не удалось загрузить страницы MangaDex", ex);
         }
+    }
+
+    static List<String> parsePageUrls(Object root, boolean complete) throws IOException {
+        List<String> pages = new ArrayList<>();
+        if (!(root instanceof Map<?, ?> response) || !(response.get("chapter") instanceof Map<?, ?> chapter)) return pages;
+        Object baseUrl = response.get("baseUrl");
+        Object hash = chapter.get("hash");
+        List<?> saver = chapter.get("dataSaver") instanceof List<?> list ? list : List.of();
+        List<?> full = chapter.get("data") instanceof List<?> list ? list : List.of();
+        boolean usesSaver = !saver.isEmpty();
+        List<?> files = usesSaver ? saver : full;
+        if (complete && (!nonemptyString(baseUrl) || !nonemptyString(hash)
+                || usesSaver && !full.isEmpty() && saver.size() != full.size())) {
+            throw new IOException("MangaDex вернул неполный список страниц главы");
+        }
+        String mode = usesSaver ? "/data-saver/" : "/data/";
+        for (Object file : files) {
+            if (complete && !nonemptyString(file)) throw new IOException("MangaDex вернул неполный список страниц главы");
+            pages.add(str(baseUrl) + mode + str(hash) + "/" + str(file));
+        }
         return pages;
+    }
+
+    private static boolean nonemptyString(Object value) {
+        return value instanceof String text && !text.isBlank();
     }
 
     private static String pickTitle(Map<?, ?> titleMap) {

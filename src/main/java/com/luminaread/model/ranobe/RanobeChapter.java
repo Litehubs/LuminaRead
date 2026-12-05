@@ -13,14 +13,21 @@ public class RanobeChapter {
     public final String title;
     public final String branchId;
     public final String teamName;
+    public final boolean availableOffline;
 
     public RanobeChapter(String id, String volume, String number, String title, String branchId, String teamName) {
+        this(id, volume, number, title, branchId, teamName, true);
+    }
+
+    public RanobeChapter(String id, String volume, String number, String title, String branchId, String teamName,
+                         boolean availableOffline) {
         this.id = id != null ? id : "";
         this.volume = volume != null ? volume : "1";
         this.number = number != null ? number : "1";
         this.title = title != null ? title : "";
         this.branchId = branchId != null ? branchId : "";
         this.teamName = teamName != null ? teamName : "";
+        this.availableOffline = availableOffline;
     }
 
     @Override

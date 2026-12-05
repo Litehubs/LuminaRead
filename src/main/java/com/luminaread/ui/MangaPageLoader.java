@@ -3,6 +3,7 @@ package com.luminaread.ui;
 import javax.swing.SwingUtilities;
 import java.awt.image.BufferedImage;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -25,6 +26,10 @@ final class MangaPageLoader {
     }
 
     void load(String url, int token, Consumer<BufferedImage> completion) {
+        load(() -> loadImage.apply(url), token, completion);
+    }
+
+    void load(Callable<BufferedImage> source, int token, Consumer<BufferedImage> completion) {
         Objects.requireNonNull(completion);
         if (!isCurrent.test(token)) return;
         try {
@@ -32,8 +37,9 @@ final class MangaPageLoader {
                 if (!isCurrent.test(token)) return;
                 BufferedImage result;
                 try {
-                    result = loadImage.apply(url);
-                } catch (RuntimeException ex) {
+                    result = source.call();
+                } catch (Exception ex) {
+                    if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
                     LOG.log(Level.WARNING, "Не удалось загрузить страницу манги", ex);
                     result = null;
                 }

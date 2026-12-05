@@ -10,6 +10,8 @@ import com.luminaread.service.MediaCacheService;
 import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
+import com.luminaread.service.offline.ChapterStore;
+import com.luminaread.service.offline.ChapterStore.Entry;
 import com.luminaread.util.WrapLayout;
 import com.luminaread.service.ranobe.RanobeCoverLoader;
 import com.luminaread.util.LatestRequest;
@@ -32,6 +34,7 @@ public class RanobePanel extends JPanel {
 
     public static final int MODE_SCROLL = 0;
     public static final int MODE_PAGED = 1;
+    private static final int ON_DEVICE = 3;
 
     private final IRanobeService ranobeService;
     private final java.util.function.Function<String, Image> coverLoader;
@@ -42,7 +45,12 @@ public class RanobePanel extends JPanel {
     private final Consumer<YandexAuthService.Account> authListener = account -> {
         if (!disposed) updateAuthButtonState(account);
     };
-    private final LatestRequest searchRequests = new LatestRequest();
+    private final LatestSwingRequest<List<RanobeItem>> searchRequests = new LatestSwingRequest<>();
+    private final LatestSwingRequest<List<Entry>> offlineListRequest = new LatestSwingRequest<>();
+    private final LatestSwingRequest<Entry> downloadRequest = new LatestSwingRequest<>();
+    private final LatestSwingRequest<Optional<RanobeOfflineChapters.Selection>> offlineResume = new LatestSwingRequest<>();
+    private final RanobeOfflineChapters offline;
+    private final javax.swing.Timer offlinePositionSave = new javax.swing.Timer(650, event -> saveOfflinePosition());
     private final LatestRequest detailRequests = new LatestRequest();
     private final LatestSwingRequest<RanobeChapterContent> chapterRequest = new LatestSwingRequest<>();
     private final Consumer<Boolean> onToggleSidebar;
@@ -66,10 +74,11 @@ public class RanobePanel extends JPanel {
     private boolean isZenActive = false;
 
     private final JTextField searchField = new JTextField();
+    private final JButton searchButton = new JButton("🔍 Найти ранобэ");
     private final FavoriteUpdates updates = new FavoriteUpdates(false, language -> chapterChecks());
     private final JButton clearHistoryButton = new JButton("Очистить историю");
     private final JComboBox<String> categoryTabs = new JComboBox<>(new String[]{
-            "🔥 Популярное сейчас", "⭐ Избранное ранобэ", "🕒 История чтения"
+            "🔥 Популярное сейчас", "⭐ Избранное ранобэ", "🕒 История чтения", "На устройстве"
     });
     private final SmoothScrollUtil.ResponsiveListPanel gridContainer = new SmoothScrollUtil.ResponsiveListPanel(new GridLayout(0, 2, 14, 14));
     private final JLabel statusLabel = new JLabel("Готово к поиску ранобэ и новелл");
@@ -88,6 +97,12 @@ public class RanobePanel extends JPanel {
     private final JTextField chapterSearchField = new JTextField();
     private final JButton sortOrderBtn = new JButton("Порядок: 1 → N");
     private final RanobeChapterList chapters = new RanobeChapterList();
+    private final JButton downloadButton = new JButton("Скачать текст главы");
+    private boolean downloading;
+    private List<Entry> offlineChapters = List.of();
+    private int offlineScroll;
+    private boolean restoringScroll;
+    private long scrollRestoreVersion;
 
     private RanobeChapter currentChapter;
     private RanobeChapterContent currentContent;
@@ -126,9 +141,16 @@ public class RanobePanel extends JPanel {
 
     RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
                 java.util.function.Function<String, Image> coverLoader) {
+        this(onToggleSidebar, ranobeService, initialSearch, coverLoader, ChapterStore.forProfile("ranobe"));
+    }
+
+    RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
+                java.util.function.Function<String, Image> coverLoader, ChapterStore chapterStore) {
         this.onToggleSidebar = onToggleSidebar;
         this.ranobeService = Objects.requireNonNull(ranobeService);
         this.coverLoader = Objects.requireNonNull(coverLoader);
+        offline = new RanobeOfflineChapters(chapterStore, ranobeService);
+        offlinePositionSave.setRepeats(false);
         setLayout(new BorderLayout());
         setOpaque(false);
         mainContainer.setOpaque(false);
@@ -155,7 +177,7 @@ public class RanobePanel extends JPanel {
     }
 
     void openCatalog() {
-        if (!searchStarted) performSearch("");
+        if (!searchStarted && categoryTabs.getSelectedIndex() == 0) performSearch("");
     }
 
     void useTransitionSurface(MotionSurface surface) {
@@ -172,10 +194,13 @@ public class RanobePanel extends JPanel {
 
     void cancelViewTransition() {
         updates.cancel();
+        saveOfflinePosition();
+        cancelDownload();
+        offlineResume.cancel();
         resumeVersion++;
         if (chapterRequest.cancel()) {
             loadToken.incrementAndGet();
-            mainContainer.showCardImmediately("DETAILS");
+            mainContainer.showCardImmediately(isReadingOffline() ? "EXPLORE" : "DETAILS");
         }
         mainContainer.cancelTransition();
     }
@@ -185,7 +210,8 @@ public class RanobePanel extends JPanel {
         disposed = true;
         cancelViewTransition();
         yandexService.removeListener(authListener);
-        searchRequests.invalidate();
+        searchRequests.cancel();
+        offlineListRequest.cancel();
         detailRequests.invalidate();
         loadToken.incrementAndGet();
         workers.close();
@@ -194,6 +220,7 @@ public class RanobePanel extends JPanel {
     }
 
     CompletableFuture<Void> flushPreferences() {
+        saveOfflinePosition();
         return preferenceWriter.flush();
     }
 
@@ -262,12 +289,11 @@ public class RanobePanel extends JPanel {
         searchField.setToolTipText("Поиск новелл и ранобэ по названию");
         searchField.getAccessibleContext().setAccessibleName("Поиск ранобэ и новелл");
         searchField.addActionListener(e -> startSearchFromField());
-        JButton find = new JButton("🔍 Найти ранобэ");
-        find.addActionListener(e -> startSearchFromField());
+        searchButton.addActionListener(e -> startSearchFromField());
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
         return new CatalogExploreView("Ранобэ и новеллы",
-                authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
+                authBtn, filters, searchField, searchButton, updates, gridContainer, statusLabel);
     }
 
     private List<ChapterUpdates.Title> chapterChecks() {
@@ -285,8 +311,12 @@ public class RanobePanel extends JPanel {
     }
 
     private void onCategoryChanged() {
-        searchRequests.invalidate();
+        searchRequests.cancel();
+        offlineListRequest.cancel();
+        offlineResume.cancel();
         int idx = categoryTabs.getSelectedIndex();
+        searchField.setEnabled(idx != ON_DEVICE);
+        searchButton.setEnabled(idx != ON_DEVICE);
         updates.showInFavorites(idx == 1, !favoriteRanobe.isEmpty());
         clearHistoryButton.setVisible(idx == 2 && !historyRanobe.isEmpty());
         if (idx == 0) {
@@ -295,19 +325,58 @@ public class RanobePanel extends JPanel {
             renderRanobeItems(new ArrayList<>(favoriteRanobe.values()), "Избранное ранобэ (" + favoriteRanobe.size() + ")");
         } else if (idx == 2) {
             renderRanobeItems(new ArrayList<>(historyRanobe.values()), "История чтения (" + historyRanobe.size() + ")");
+        } else if (idx == ON_DEVICE) {
+            loadOfflineEntries(null);
         }
+    }
+
+    private void loadOfflineEntries(Entry remove) {
+        gridContainer.removeAll();
+        gridContainer.revalidate();
+        gridContainer.repaint();
+        statusLabel.setText(remove == null ? "Чтение списка скачанных глав…" : "Удаление скачанной главы…");
+        offlineListRequest.start(() -> {
+            if (remove != null) offline.remove(remove);
+            return offline.list();
+        }, this::renderOfflineEntries, error -> {
+            LOG.log(java.util.logging.Level.WARNING, "Ошибка доступа к скачанным главам ранобэ", error);
+            statusLabel.setText(remove == null ? "Не удалось прочитать список скачанных глав."
+                    : "Не удалось удалить скачанную главу или обновить список.");
+            if (remove != null) {
+                offlineListRequest.start(offline::list, entries -> {
+                    renderOfflineEntries(entries);
+                    if (entries.stream().anyMatch(entry -> entry.key().equals(remove.key()))) {
+                        statusLabel.setText("Не удалось удалить скачанную главу.");
+                    }
+                }, ignored -> {});
+            }
+        });
+    }
+
+    private void renderOfflineEntries(List<Entry> entries) {
+        gridContainer.removeAll();
+        for (Entry entry : entries) {
+            gridContainer.add(new DownloadedChapterCard(entry, currentTheme,
+                    () -> showOfflineChapter(entry, RanobeOfflineChapters.forTitle(entries, entry.key().titleId()),
+                            historyRanobe.getOrDefault(entry.key().titleId(), RanobeOfflineChapters.title(entry))),
+                    () -> loadOfflineEntries(entry)));
+        }
+        long bytes = entries.stream().mapToLong(Entry::bytes).sum();
+        statusLabel.setText(entries.isEmpty() ? "Скачанных глав нет. Текст главы можно скачать из каталога."
+                : "Скачано глав: " + entries.size() + " • " + DownloadedChapterCard.formatBytes(bytes) + " • Только текст");
+        gridContainer.revalidate();
+        gridContainer.repaint();
     }
 
     private void performSearch(String query) {
         if (disposed) return;
         searchStarted = true;
-        final long request = searchRequests.next();
         statusLabel.setText("⏳ Поиск ранобэ и новелл в RanobeLib...");
         gridContainer.removeAll();
         gridContainer.revalidate();
         gridContainer.repaint();
 
-        workers.submit(() -> searchRequests.isCurrent(request), () -> List.<RanobeItem>copyOf(ranobeService.searchRanobe(query)),
+        searchRequests.start(() -> List.copyOf(ranobeService.searchRanobe(query)),
                 items -> renderRanobeItems(items, "Найдено тайтлов ранобэ: " + items.size()), error -> {
                     LOG.log(java.util.logging.Level.WARNING, "Ошибка поиска ранобэ", error);
                     statusLabel.setText("Не удалось выполнить поиск ранобэ. Проверьте соединение и повторите попытку.");
@@ -356,6 +425,7 @@ public class RanobePanel extends JPanel {
         JButton backBtn = new JButton("← Назад в каталог ранобэ");
         backBtn.addActionListener(e -> {
             detailRequests.invalidate();
+            cancelDownload();
             loadToken.incrementAndGet();
             if (categoryTabs.getSelectedIndex() == 0) openCatalog();
             else onCategoryChanged();
@@ -395,6 +465,13 @@ public class RanobePanel extends JPanel {
         filterLabel.setLabelFor(chapterSearchField);
         filter.add(filterLabel, BorderLayout.WEST);
         filter.add(chapterSearchField, BorderLayout.CENTER);
+        updateDownloadButton();
+        downloadButton.addActionListener(e -> {
+            if (downloading) cancelDownload();
+            else downloadSelectedChapter();
+        });
+        chapterJList.addListSelectionListener(e -> updateDownloadButton());
+        filter.add(downloadButton, BorderLayout.EAST);
 
         JPanel body = new JPanel(new BorderLayout(0, 12));
         body.setOpaque(false);
@@ -420,8 +497,39 @@ public class RanobePanel extends JPanel {
         RanobeItem item = historyRanobe.get(id);
         ChapterProgress progress = ChapterProgress.read(id, lastReadChapterMap, readerPrefs);
         if (disposed || item == null || progress == null) return false;
-        showRanobeDetails(item, progress);
+        long version = ++resumeVersion;
+        offlineResume.start(() -> offline.resume(id, progress), saved -> {
+            if (version != resumeVersion) return;
+            if (saved.isPresent()) {
+                var selection = saved.get();
+                categoryTabs.setSelectedIndex(ON_DEVICE);
+                showOfflineChapter(selection.entry(), selection.chapters(), item);
+            } else {
+                showRanobeDetails(item, progress);
+            }
+        }, error -> {
+            LOG.log(java.util.logging.Level.WARNING, "Ошибка поиска скачанной главы ранобэ", error);
+            if (version == resumeVersion) showRanobeDetails(item, progress);
+        });
         return true;
+    }
+
+    private void showOfflineChapter(Entry entry, List<Entry> entries, RanobeItem item) {
+        if (disposed) return;
+        saveOfflinePosition();
+        stopAutoScroll();
+        detailRequests.invalidate();
+        currentContent = null;
+        currentRanobe = item;
+        offlineChapters = entries;
+        chapters.setChapters(entries.stream().map(RanobeOfflineChapters::chapter).toList());
+        filterChapters("");
+        int index = chapters.visible().indexOf(RanobeOfflineChapters.chapter(entry));
+        openChapterAtIndex(index);
+    }
+
+    private boolean isReadingOffline() {
+        return !offlineChapters.isEmpty();
     }
 
     private void showRanobeDetails(RanobeItem item) {
@@ -430,6 +538,9 @@ public class RanobePanel extends JPanel {
 
     private void showRanobeDetails(RanobeItem item, ChapterProgress resume) {
         if (disposed) return;
+        saveOfflinePosition();
+        offlineChapters = List.of();
+        offlineResume.cancel();
         updates.cancel();
         long version = resumeVersion;
         final long request = detailRequests.next();
@@ -497,6 +608,38 @@ public class RanobePanel extends JPanel {
         }, error -> LOG.log(java.util.logging.Level.WARNING, "Не удалось загрузить описание ранобэ", error));
     }
 
+    private void downloadSelectedChapter() {
+        RanobeChapter chapter = chapterJList.getSelectedValue();
+        RanobeItem title = currentRanobe;
+        if (disposed || chapter == null || title == null || isReadingOffline()) return;
+        downloading = true;
+        updateDownloadButton();
+        chapterStatus.setText("Скачивание текста главы…");
+        downloadRequest.start(() -> offline.download(title, chapter), entry -> {
+            downloading = false;
+            updateDownloadButton();
+            chapterStatus.setText("Текст главы скачан • " + DownloadedChapterCard.formatBytes(entry.bytes()));
+        }, error -> {
+            downloading = false;
+            updateDownloadButton();
+            LOG.log(java.util.logging.Level.WARNING, "Ошибка скачивания главы ранобэ", error);
+            chapterStatus.setText("Не удалось скачать текст главы. Возможно, он ограничен источником.");
+        });
+    }
+
+    private void updateDownloadButton() {
+        downloadButton.setText(downloading ? "Отменить скачивание" : "Скачать текст главы");
+        RanobeChapter selected = chapterJList.getSelectedValue();
+        downloadButton.setEnabled(downloading || selected != null && selected.availableOffline && !isReadingOffline());
+    }
+
+    private void cancelDownload() {
+        if (!downloadRequest.cancel()) return;
+        downloading = false;
+        updateDownloadButton();
+        chapterStatus.setText("Скачивание отменено.");
+    }
+
     private void toggleChapterSortOrder() {
         chapters.toggleOrder();
         sortOrderBtn.setText(chapters.isAscending() ? "Порядок: 1 → N" : "Порядок: N → 1");
@@ -561,6 +704,10 @@ public class RanobePanel extends JPanel {
                 if (max > 0) {
                     int pct = Math.min(100, Math.max(0, (int) Math.round((double) e.getValue() * 100 / max)));
                     progressPctLabel.setText(pct + "%");
+                    if (isReadingOffline() && currentContent != null && !restoringScroll) {
+                        offlineScroll = (int) Math.round((double) e.getValue() * RanobeOfflinePosition.SCROLL_SCALE / max);
+                        offlinePositionSave.restart();
+                    }
                 }
             }
         });
@@ -584,7 +731,14 @@ public class RanobePanel extends JPanel {
             stopAutoScroll();
             chapterRequest.cancel();
             loadToken.incrementAndGet();
-            mainContainer.showCard("DETAILS", this::showSidebar);
+            saveOfflinePosition();
+            if (isReadingOffline()) {
+                currentContent = null;
+                onCategoryChanged();
+                mainContainer.showCard("EXPLORE", this::showSidebar);
+            } else {
+                mainContainer.showCard("DETAILS", this::showSidebar);
+            }
         });
 
         textSettingsBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
@@ -708,6 +862,7 @@ public class RanobePanel extends JPanel {
         updateModeButtonsVisual();
         if (mode != MODE_SCROLL) stopAutoScroll();
         renderChapterText();
+        saveOfflinePosition();
     }
 
     private void toggleZenMode() {
@@ -763,6 +918,7 @@ public class RanobePanel extends JPanel {
 
     private void openChapterAtIndex(int idx) {
         if (idx < 0 || idx >= chapters.visible().size()) return;
+        saveOfflinePosition();
         currentChapterIndex = idx;
         currentContent = null;
         currentPages = Collections.emptyList();
@@ -774,7 +930,11 @@ public class RanobePanel extends JPanel {
         stopAutoScroll();
         currentChapter = chapters.visible().get(idx);
         final RanobeChapter requestedChapter = currentChapter;
-        final String requestedTitleId = currentRanobe != null ? currentRanobe.id : null;
+        final RanobeItem requestedTitle = currentRanobe;
+        final String requestedTitleId = requestedTitle == null ? null : requestedTitle.id;
+        final boolean local = isReadingOffline();
+        final Entry saved = offlineChapters.stream().filter(entry -> entry.key().chapterId().equals(requestedChapter.id))
+                .findFirst().orElse(null);
 
         readerTitleLabel.setText(currentChapter.toString() + " — загрузка...");
         showChapterStatus("<h2>Загрузка главы "
@@ -782,6 +942,10 @@ public class RanobePanel extends JPanel {
         mainContainer.showCard("READER");
 
         chapterRequest.start(() -> {
+            if (local) {
+                if (saved == null) throw new java.io.IOException("Глава отсутствует на устройстве");
+                return offline.read(saved);
+            }
             var loaded = ranobeService.fetchChapterContent(requestedChapter, requestedTitleId);
             if (loaded == null) throw new IllegalStateException("Пустой ответ источника");
             return loaded;
@@ -789,18 +953,24 @@ public class RanobePanel extends JPanel {
             currentContent = loaded;
             if (requestedTitleId != null) {
                 historyRanobe.remove(requestedTitleId);
-                historyRanobe.put(requestedTitleId, currentRanobe);
+                historyRanobe.put(requestedTitleId, requestedTitle);
+                if (local) {
+                    var position = RanobeOfflinePosition.read(readerPrefs, requestedTitleId, requestedChapter.id, readingMode);
+                    currentPageIndex = position.page();
+                    offlineScroll = position.scroll();
+                    restoringScroll = true;
+                }
                 ChapterProgress.remember(requestedTitleId, requestedChapter.id, requestedChapter.volume, requestedChapter.number,
                         lastReadChapterMap, readerPrefs);
                 saveListState();
             }
-            readerTitleLabel.setText(requestedChapter.toString());
+            readerTitleLabel.setText(requestedChapter + (local ? " — на устройстве" : ""));
             renderChapterText();
         }, error -> {
             LOG.log(java.util.logging.Level.WARNING, "Ошибка загрузки главы ранобэ", error);
             readerTitleLabel.setText(requestedChapter.toString());
-            showChapterStatus("<h2>Не удалось загрузить главу</h2>"
-                    + "<p>Возможно, глава платная или доступна только на сайте.</p>");
+            showChapterStatus(local ? "<h2>Не удалось открыть скачанную главу</h2>"
+                    : "<h2>Не удалось загрузить главу</h2><p>Возможно, глава платная или доступна только на сайте.</p>");
         });
     }
 
@@ -818,6 +988,7 @@ public class RanobePanel extends JPanel {
         if (nextP >= 0 && nextP < currentPages.size()) {
             currentPageIndex = nextP;
             displayPage();
+            if (isReadingOffline()) offlinePositionSave.restart();
         } else if (nextP >= currentPages.size()) {
 
             navigateChapter(1);
@@ -829,16 +1000,35 @@ public class RanobePanel extends JPanel {
 
     private void resetScrollPosition() {
         int token = loadToken.get();
-        SmoothScrollUtil.resetScroll(readerScrollPane, 0);
+        long version = ++scrollRestoreVersion;
+        boolean restore = isReadingOffline() && currentContent != null && readingMode == MODE_SCROLL;
+        SmoothScrollUtil.resetScroll(readerScrollPane, restore ? offlineScrollOffset() : 0);
         SwingUtilities.invokeLater(() -> {
-            if (!disposed && token == loadToken.get()) {
-                SmoothScrollUtil.resetScroll(readerScrollPane, 0);
+            if (!disposed && token == loadToken.get() && version == scrollRestoreVersion) {
+                SmoothScrollUtil.resetScroll(readerScrollPane, restore ? offlineScrollOffset() : 0);
+                restoringScroll = false;
             }
         });
     }
 
+    private int offlineScrollOffset() {
+        JScrollBar scrollbar = readerScrollPane.getVerticalScrollBar();
+        return (int) Math.round((double) offlineScroll * (scrollbar.getMaximum() - scrollbar.getVisibleAmount())
+                / RanobeOfflinePosition.SCROLL_SCALE);
+    }
+
+    private void saveOfflinePosition() {
+        offlinePositionSave.stop();
+        if (isReadingOffline() && currentContent != null && currentRanobe != null && currentChapter != null
+                && new RanobeOfflinePosition(readingMode, currentPageIndex, offlineScroll)
+                        .remember(readerPrefs, currentRanobe.id, currentChapter.id)) {
+            saveListState();
+        }
+    }
+
     private void renderChapterText() {
         if (currentContent == null) return;
+        restoringScroll = isReadingOffline() && readingMode == MODE_SCROLL;
 
         Color bg = getThemeBackground();
         readerScrollPane.getViewport().setBackground(bg);
@@ -948,6 +1138,10 @@ public class RanobePanel extends JPanel {
         if (theme == null) return;
         this.currentTheme = theme;
         exploreView.applyTheme(theme);
+        for (Component component : gridContainer.getComponents()) {
+            if (component instanceof DownloadedChapterCard card) card.applyTheme(theme);
+        }
+        ModernUiFactory.styleFlatButton(downloadButton, theme);
         infoCard.applyTheme(theme);
         chapterBrowser.applyTheme(theme);
         CatalogToolbar.apply(detailsToolbar, theme);
