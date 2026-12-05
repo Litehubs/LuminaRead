@@ -18,14 +18,23 @@ final class HoverEffect {
         this.owner = owner;
         owner.addHierarchyListener(event -> {
             if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !owner.isShowing()) {
-                hovered = false;
-                strength = 0;
-                timer.stop();
+                clear();
             }
         });
     }
 
+    static void install(JComponent component) {
+        if (installedOn(component) == null) {
+            component.putClientProperty(HoverEffect.class, new HoverEffect(component));
+        }
+    }
+
+    static HoverEffect installedOn(JComponent component) {
+        return (HoverEffect) component.getClientProperty(HoverEffect.class);
+    }
+
     void setHovered(boolean value) {
+        if (value && !owner.isShowing()) return;
         if (value == hovered) return;
         hovered = value;
         if (owner.isShowing() && MotionSurface.animationsEnabled(owner) && strength != target()) {
@@ -39,8 +48,16 @@ final class HoverEffect {
         owner.repaint();
     }
 
+    void clear() {
+        if (!hovered && strength == 0 && !timer.isRunning()) return;
+        timer.stop();
+        hovered = false;
+        strength = 0;
+        owner.repaint();
+    }
+
     float strength() {
-        if (owner.isPaintingForPrint()) return 0;
+        if (!owner.isShowing() || !FocusCue.interactive(owner)) return 0;
         return MotionSurface.animationsEnabled(owner) ? strength : target();
     }
 
@@ -49,8 +66,12 @@ final class HoverEffect {
     }
 
     private void tick() {
+        if (!owner.isShowing() || !FocusCue.interactive(owner)) {
+            clear();
+            return;
+        }
         float progress = Math.min(1, (System.nanoTime() - started) / (float) DURATION_NANOS);
-        if (progress >= 1 || !owner.isShowing() || !MotionSurface.animationsEnabled(owner)) {
+        if (progress >= 1 || !MotionSurface.animationsEnabled(owner)) {
             strength = target();
             timer.stop();
         } else {

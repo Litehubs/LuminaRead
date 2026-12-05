@@ -97,7 +97,7 @@ final class AuthDialog extends JDialog {
         status.setWrapStyleWord(true);
         status.setAlignmentX(Component.LEFT_ALIGNMENT);
         status.setFont(ModernUiFactory.uiFont(Font.PLAIN, 12));
-        status.setForeground(theme.getTextPrimary());
+        ModernUiFactory.styleTextColors(status, theme);
         panel.add(Box.createVerticalStrut(8));
         panel.add(status);
 

@@ -24,7 +24,7 @@ import java.util.function.Consumer;
 final class ReaderTypographyDialog {
     private ReaderTypographyDialog() {}
 
-    static void show(ReaderPanel owner, ReaderSettings s, ThemePalette currentTheme,
+    static void show(ReaderPanel owner, ReaderSettings s, ThemePalette currentTheme, boolean pdfView,
                      Consumer<ThemePalette> changeTheme, Runnable save, Runnable refresh) {
         JDialog dialog = new JDialog(
                 SwingUtilities.getWindowAncestor(owner),
@@ -43,7 +43,47 @@ final class ReaderTypographyDialog {
         JComboBox<ThemePalette> themeCombo = new JComboBox<>(
                 ThemePalette.PRESETS.values().toArray(new ThemePalette[0]));
         themeCombo.setSelectedItem(currentTheme);
+        addRow(form, "Цветовая тема", themeCombo, currentTheme);
+        Runnable applyTypography = pdfView ? () -> {} : addTypographyRows(form, s, currentTheme);
+        JSlider ttsRateSlider = new JSlider(110, 300, s.getTtsRateWpm());
+        addRow(form, "Скорость озвучки, слов в минуту", ttsRateSlider, currentTheme);
 
+        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 10));
+        btnRow.setBackground(currentTheme.getSurface());
+        btnRow.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, currentTheme.getBorder()));
+        JButton cancelBtn = ModernUiFactory.createFlatButton("Отмена", currentTheme);
+        cancelBtn.addActionListener(event -> dialog.dispose());
+        JButton applyBtn = ModernUiFactory.createPrimaryButton("Применить настройки", currentTheme);
+        applyBtn.addActionListener(e -> {
+            ThemePalette chosenTheme = (ThemePalette) themeCombo.getSelectedItem();
+            if (chosenTheme != null) {
+                s.setThemeId(chosenTheme.getId());
+                changeTheme.accept(chosenTheme);
+            }
+            applyTypography.run();
+            s.setTtsRateWpm(ttsRateSlider.getValue());
+
+            try {
+                save.run();
+            } catch (java.io.UncheckedIOException | SecurityException ex) {
+                UiPersistenceErrors.show(dialog, "Не удалось сохранить настройки чтения.", ex);
+                return;
+            }
+            refresh.run();
+            dialog.dispose();
+        });
+
+        btnRow.add(cancelBtn);
+        btnRow.add(applyBtn);
+        dialog.getRootPane().setDefaultButton(applyBtn);
+        dialog.add(form, BorderLayout.CENTER);
+        dialog.add(btnRow, BorderLayout.SOUTH);
+        dialog.pack();
+        dialog.setLocationRelativeTo(owner);
+        dialog.setVisible(true);
+    }
+
+    private static Runnable addTypographyRows(JPanel form, ReaderSettings s, ThemePalette theme) {
         var fontCombo = new BookFontPicker(s.getFontFamily());
 
         JSlider fontSizeSlider = new JSlider(12, 36, s.getFontSize());
@@ -74,31 +114,17 @@ final class ReaderTypographyDialog {
 
         JCheckBox twoColCheck = new JCheckBox("Две страницы рядом", s.isTwoColumnSpread());
         JSlider autoScrollSpeedSlider = new JSlider(10, 150, s.getAutoScrollSpeed());
-        JSlider ttsRateSlider = new JSlider(110, 300, s.getTtsRateWpm());
 
-        addRow(form, "Цветовая тема", themeCombo, currentTheme);
-        addRow(form, "Шрифт книги", fontCombo, currentTheme);
-        addRow(form, "Размер шрифта, пт", fontSizeSlider, currentTheme);
-        addRow(form, "Межстрочный интервал", lineHeightCombo, currentTheme);
-        addRow(form, "Выравнивание текста", alignCombo, currentTheme);
-        addRow(form, "Боковые поля, пиксели", marginSlider, currentTheme);
-        addRow(form, "Режим чтения", modeCombo, currentTheme);
-        addRow(form, "Книжный разворот", twoColCheck, currentTheme);
-        addRow(form, "Скорость автопрокрутки", autoScrollSpeedSlider, currentTheme);
-        addRow(form, "Скорость озвучки, слов в минуту", ttsRateSlider, currentTheme);
+        addRow(form, "Шрифт книги", fontCombo, theme);
+        addRow(form, "Размер шрифта, пт", fontSizeSlider, theme);
+        addRow(form, "Межстрочный интервал", lineHeightCombo, theme);
+        addRow(form, "Выравнивание текста", alignCombo, theme);
+        addRow(form, "Боковые поля, пиксели", marginSlider, theme);
+        addRow(form, "Режим чтения", modeCombo, theme);
+        addRow(form, "Книжный разворот", twoColCheck, theme);
+        addRow(form, "Скорость автопрокрутки", autoScrollSpeedSlider, theme);
 
-        JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 10));
-        btnRow.setBackground(currentTheme.getSurface());
-        btnRow.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, currentTheme.getBorder()));
-        JButton cancelBtn = ModernUiFactory.createFlatButton("Отмена", currentTheme);
-        cancelBtn.addActionListener(event -> dialog.dispose());
-        JButton applyBtn = ModernUiFactory.createPrimaryButton("Применить настройки", currentTheme);
-        applyBtn.addActionListener(e -> {
-            ThemePalette chosenTheme = (ThemePalette) themeCombo.getSelectedItem();
-            if (chosenTheme != null) {
-                s.setThemeId(chosenTheme.getId());
-                changeTheme.accept(chosenTheme);
-            }
+        return () -> {
             s.setFontFamily((String) fontCombo.getSelectedItem());
             s.setFontSize(fontSizeSlider.getValue());
             double[] lhValues = {1.2, 1.4, 1.6, 1.8, 2.0};
@@ -112,30 +138,11 @@ final class ReaderTypographyDialog {
                     : ReaderSettings.ReadingMode.SCROLL);
             s.setTwoColumnSpread(twoColCheck.isSelected());
             s.setAutoScrollSpeed(autoScrollSpeedSlider.getValue());
-            s.setTtsRateWpm(ttsRateSlider.getValue());
 
             int scaledChars = Math.max(900, Math.min(4800, (int) (2400.0 * 19.0 / s.getFontSize())));
             if (s.isTwoColumnSpread()) scaledChars = (int) (scaledChars * 0.85);
             s.setCharsPerPage(scaledChars);
-
-            try {
-                save.run();
-            } catch (java.io.UncheckedIOException | SecurityException ex) {
-                UiPersistenceErrors.show(dialog, "Не удалось сохранить настройки чтения.", ex);
-                return;
-            }
-            refresh.run();
-            dialog.dispose();
-        });
-
-        btnRow.add(cancelBtn);
-        btnRow.add(applyBtn);
-        dialog.getRootPane().setDefaultButton(applyBtn);
-        dialog.add(form, BorderLayout.CENTER);
-        dialog.add(btnRow, BorderLayout.SOUTH);
-        dialog.pack();
-        dialog.setLocationRelativeTo(owner);
-        dialog.setVisible(true);
+        };
     }
 
     private static void addRow(JPanel form, String text, JComponent control, ThemePalette theme) {
@@ -148,12 +155,6 @@ final class ReaderTypographyDialog {
             ModernUiFactory.styleCheckBox(check, theme);
         } else if (control instanceof JSlider slider) {
             ModernUiFactory.styleSlider(slider, theme);
-            if (slider.getLabelTable() != null) {
-                var ticks = slider.getLabelTable().elements();
-                while (ticks.hasMoreElements()) {
-                    if (ticks.nextElement() instanceof JComponent tickLabel) tickLabel.setForeground(theme.getTextPrimary());
-                }
-            }
         } else {
             control.setOpaque(false);
             control.setForeground(theme.getTextPrimary());

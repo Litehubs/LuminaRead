@@ -97,7 +97,7 @@ public class MangaPanel extends JPanel {
     private final JLabel detailTitle = ModernUiFactory.plainTextLabel("");
     private final JLabel detailBadges = new JLabel();
     private final JTextArea detailDesc = new JTextArea();
-    private final JLabel detailCover = new JLabel();
+    private final CoverLabel detailCover = new CoverLabel("");
     private final JButton favToggleBtn = new JButton("☆ В избранное манги");
     private final DefaultListModel<MangaChapter> chapterListModel = new DefaultListModel<>();
     private final JList<MangaChapter> chapterJList = new JList<>(chapterListModel);
@@ -107,7 +107,6 @@ public class MangaPanel extends JPanel {
     private final MangaChapterList chapters = new MangaChapterList();
     private final JButton downloadButton = new JButton("Скачать выбранную главу");
     private final JLabel downloadStatus = ModernUiFactory.plainTextLabel(" ");
-    private JPanel downloadBar;
     private boolean downloading;
     private boolean updatingLanguage = false;
 
@@ -306,7 +305,7 @@ public class MangaPanel extends JPanel {
         JButton find = new JButton("🔍 Найти мангу / манхву");
         find.addActionListener(e -> startSearchFromField());
 
-        JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton);
+        JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton, ON_DEVICE);
         return new CatalogExploreView("Манга и манхва",
                 authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
     }
@@ -390,14 +389,7 @@ public class MangaPanel extends JPanel {
         detailsToolbar = new JPanel(new BorderLayout());
         detailsToolbar.setOpaque(false);
         JButton backBtn = new JButton("← Назад в каталог манги");
-        backBtn.addActionListener(e -> {
-            cancelDetailRequests();
-            cancelDownload();
-            currentLoadToken.incrementAndGet();
-            if (categoryTabs.getSelectedIndex() == 0) openCatalog();
-            else onCategoryChanged();
-            mainContainer.showCard("EXPLORE", this::showSidebar);
-        });
+        backBtn.addActionListener(e -> returnFromDetails(categoryTabs.getSelectedIndex()));
 
         favToggleBtn.addActionListener(e -> {
             if (currentManga == null) return;
@@ -440,13 +432,10 @@ public class MangaPanel extends JPanel {
         JPanel body = new JPanel(new BorderLayout(0, 12));
         body.setOpaque(false);
         body.add(infoCard, BorderLayout.NORTH);
-        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, null, this::openChapterAtIndex);
+        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, null, this::openChapterAtIndex,
+                downloadButton, downloadStatus, () -> returnFromDetails(ON_DEVICE));
         body.add(chapterBrowser, BorderLayout.CENTER);
-        downloadBar = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 0));
-        downloadBar.setOpaque(false);
-        downloadBar.add(downloadButton);
-        downloadBar.add(downloadStatus);
-        downloadButton.setEnabled(false);
+        updateDownloadControls(" ");
         downloadButton.addActionListener(event -> {
             if (downloading) {
                 cancelDownload();
@@ -454,33 +443,39 @@ public class MangaPanel extends JPanel {
             } else downloadSelectedChapter();
         });
         chapterJList.addListSelectionListener(event -> {
-            if (!event.getValueIsAdjusting()) updateDownloadButton();
+            if (!event.getValueIsAdjusting() && !downloading) updateDownloadControls(" ");
         });
-        body.add(downloadBar, BorderLayout.SOUTH);
 
         panel.add(detailsToolbar, BorderLayout.NORTH);
         panel.add(body, BorderLayout.CENTER);
         return panel;
     }
 
+    private void returnFromDetails(int category) {
+        cancelDetailRequests();
+        cancelDownload();
+        currentLoadToken.incrementAndGet();
+        if (category != categoryTabs.getSelectedIndex()) categoryTabs.setSelectedIndex(category);
+        else if (category == 0) openCatalog();
+        else onCategoryChanged();
+        mainContainer.showCard("EXPLORE", this::showSidebar);
+    }
+
     private void downloadSelectedChapter() {
         MangaItem item = currentManga;
         MangaChapter chapter = chapterJList.getSelectedValue();
-        if (disposed || item == null || chapter == null) return;
+        if (disposed || item == null || chapter == null || !chapter.availableOffline) return;
         int token = downloadToken.incrementAndGet();
         downloading = true;
-        updateDownloadButton();
-        downloadStatus.setText("Скачивание главы…");
+        updateDownloadControls("Скачивание главы…");
         downloadRequest.start(() -> MangaOfflineChapter.download(offlineStore, mangaService, item, chapter,
                         () -> !disposed && token == downloadToken.get()), entry -> {
                     downloading = false;
-                    updateDownloadButton();
-                    downloadStatus.setText("Глава скачана · " + DownloadedChapterCard.formatBytes(entry.bytes()));
+                    updateDownloadControls("Глава скачана · " + DownloadedChapterCard.formatBytes(entry.bytes()));
                 }, error -> {
                     downloading = false;
-                    updateDownloadButton();
                     LOG.log(java.util.logging.Level.WARNING, "Не удалось скачать главу манги", error);
-                    downloadStatus.setText("Не удалось скачать главу. Проверьте её доступность и свободное место.");
+                    updateDownloadControls("Не удалось скачать главу. Проверьте её доступность и свободное место.");
                 });
     }
 
@@ -488,12 +483,17 @@ public class MangaPanel extends JPanel {
         downloadToken.incrementAndGet();
         downloadRequest.cancel();
         downloading = false;
-        updateDownloadButton();
+        updateDownloadControls(" ");
     }
 
-    private void updateDownloadButton() {
+    private void updateDownloadControls(String feedback) {
+        MangaChapter selected = chapterJList.getSelectedValue();
+        boolean restricted = selected != null && !selected.availableOffline;
+        String hint = restricted && !downloading ? "Источник не разрешает скачивать выбранную главу." : null;
         downloadButton.setText(downloading ? "Отменить скачивание" : "Скачать выбранную главу");
-        downloadButton.setEnabled(!disposed && (downloading || chapterJList.getSelectedValue() != null));
+        downloadButton.setEnabled(!disposed && (downloading || selected != null && !restricted));
+        downloadButton.setToolTipText(hint);
+        downloadStatus.setText(hint != null && feedback.isBlank() ? hint : feedback);
     }
 
     private void toggleChapterSortOrder() {
@@ -892,7 +892,6 @@ public class MangaPanel extends JPanel {
         long version = resumeVersion;
         cancelDetailRequests();
         cancelDownload();
-        downloadStatus.setText(" ");
         pageUrlsRequest.cancel();
         currentLoadToken.incrementAndGet();
         chapterLoading = false;
@@ -910,8 +909,7 @@ public class MangaPanel extends JPanel {
         detailDesc.setText(item.description);
         favToggleBtn.setText(favoriteManga.containsKey(item.id) ? "★ В избранном манги" : "☆ В избранное манги");
 
-        detailCover.setIcon(null);
-        detailCover.setText("Загрузка...");
+        detailCover.showPlaceholder("Загрузка...");
         chapters.clear();
         chapterListModel.clear();
         chapterStatus.setText("Загрузка глав...");
@@ -961,8 +959,8 @@ public class MangaPanel extends JPanel {
     }
 
     private void showDetailCover(ImageIcon icon) {
-        detailCover.setIcon(icon);
-        detailCover.setText(icon == null ? "Обложка недоступна" : "");
+        if (icon == null) detailCover.showPlaceholder("Обложка недоступна");
+        else detailCover.setCover(icon);
     }
 
     private void showChapterListError(String titleType, Throwable error) {
@@ -1343,7 +1341,6 @@ public class MangaPanel extends JPanel {
         exploreView.applyTheme(theme);
         infoCard.applyTheme(theme);
         chapterBrowser.applyTheme(theme);
-        CatalogToolbar.apply(downloadBar, theme);
         for (Component component : gridContainer.getComponents()) {
             if (component instanceof DownloadedChapterCard card) card.applyTheme(theme);
         }

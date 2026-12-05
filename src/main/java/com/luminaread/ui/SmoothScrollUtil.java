@@ -123,25 +123,18 @@ public class SmoothScrollUtil {
             if (max <= 0 || direction == 0) return;
 
             double factor = (Math.abs(rot) < 0.3) ? 42.0 : 62.0;
-            double delta = rot * factor;
-
-            targetY = Math.max(0, Math.min(max, targetY + delta));
-
-            if (!animTimer.isRunning()) {
-                currentY = vBar.getValue();
-                animTimer.start();
-            }
+            scrollBy(rot * factor);
             e.consume();
         }
 
         private void onTick() {
             JScrollBar vBar = scrollPane.getVerticalScrollBar();
-            if (vBar == null) {
+            if (vBar == null || !scrollPane.isShowing()) {
                 animTimer.stop();
+                if (vBar != null) syncTarget(vBar.getValue());
                 return;
             }
-            int extent = scrollPane.getViewport().getHeight();
-            int max = vBar.getMaximum() - extent;
+            int max = vBar.getMaximum() - vBar.getVisibleAmount();
             if (max <= 0) {
                 animTimer.stop();
                 return;
@@ -150,38 +143,38 @@ public class SmoothScrollUtil {
             targetY = Math.max(0, Math.min(max, targetY));
             double diff = targetY - currentY;
 
-            if (Math.abs(diff) < 0.75) {
+            if (Math.abs(diff) < 0.75 || !MotionSurface.animationsEnabled(scrollPane)) {
                 currentY = targetY;
-                isSelfAdjusting = true;
-                try {
-                    vBar.setValue((int) Math.round(targetY));
-                } finally {
-                    isSelfAdjusting = false;
-                }
                 animTimer.stop();
             } else {
-
                 currentY += diff * 0.24;
-                isSelfAdjusting = true;
-                try {
-                    vBar.setValue((int) Math.round(currentY));
-                } finally {
-                    isSelfAdjusting = false;
-                }
             }
+            applyPosition(vBar);
         }
 
         public void scrollBy(double delta) {
             JScrollBar vBar = scrollPane.getVerticalScrollBar();
             if (vBar == null) return;
-            int extent = scrollPane.getViewport().getHeight();
-            int max = vBar.getMaximum() - extent;
+            int max = vBar.getMaximum() - vBar.getVisibleAmount();
             if (max <= 0) return;
 
             targetY = Math.max(0, Math.min(max, targetY + delta));
-            if (!animTimer.isRunning()) {
+            if (!MotionSurface.animationsEnabled(scrollPane) || !scrollPane.isShowing()) {
+                animTimer.stop();
+                currentY = targetY;
+                applyPosition(vBar);
+            } else if (!animTimer.isRunning()) {
                 currentY = vBar.getValue();
                 animTimer.start();
+            }
+        }
+
+        private void applyPosition(JScrollBar bar) {
+            isSelfAdjusting = true;
+            try {
+                bar.setValue((int) Math.round(currentY));
+            } finally {
+                isSelfAdjusting = false;
             }
         }
 

@@ -167,6 +167,10 @@ final class SidebarPanel extends JPanel {
             hover.setHovered(hovered);
         }
 
+        @Override public void clearHover() {
+            hover.clear();
+        }
+
         @Override public Dimension getPreferredSize() {
             Dimension preferred = super.getPreferredSize();
             return new Dimension(preferred.width, Math.max(43, preferred.height + 12));
@@ -192,7 +196,8 @@ final class SidebarPanel extends JPanel {
         }
 
         private void paintState(Graphics2D g) {
-            float strength = getModel().isArmed() && getModel().isPressed() ? 1f : hover.strength();
+            boolean pressed = FocusCue.interactive(this) && getModel().isArmed() && getModel().isPressed();
+            float strength = pressed ? 1f : hover.strength();
             if (isSelected() || strength > 0) {
                 Color base = isSelected() ? selectedFill : SidebarPanel.this.getBackground();
                 Color highlight = isSelected() ? selectedHoverFill : hoverFill;

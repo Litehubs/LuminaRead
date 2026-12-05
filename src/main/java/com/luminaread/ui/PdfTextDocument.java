@@ -101,6 +101,7 @@ final class PdfTextDocument {
     }
 
     boolean ready() { return !pages.isEmpty(); }
+    boolean loading() { return loading; }
     boolean restricted() { return restricted; }
     boolean scanning() { return active >= 0; }
     int revision() { return revision; }

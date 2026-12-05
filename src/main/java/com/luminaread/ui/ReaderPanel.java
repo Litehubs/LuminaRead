@@ -45,12 +45,14 @@ import javax.swing.text.html.StyleSheet;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
@@ -68,6 +70,7 @@ import java.util.logging.Logger;
 
 public class ReaderPanel extends JPanel {
     private static final DateTimeFormatter CLOCK_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final String SPEAK_TEXT = "Озвучить текст";
 
     private final LibraryStorageService storageService;
     private final ITtsService ttsService;
@@ -106,7 +109,9 @@ public class ReaderPanel extends JPanel {
     private Object searchHighlight;
     private String readerNotice;
 
-    private boolean zenDistractionFree = false;
+    private boolean zenDistractionFree;
+    private Component focusBeforeZen;
+    private long speechVersion;
     private static final long WHEEL_CHAPTER_COOLDOWN_NANOS = 250_000_000L;
     private static final long AUTO_SCROLL_SHORT_PAGE_NANOS = 1_500_000_000L;
     private long lastWheelChapterChange;
@@ -122,6 +127,8 @@ public class ReaderPanel extends JPanel {
     private final JPanel topControlContainer;
     private final JPanel primaryBar;
     private final JPanel secondaryBar;
+    private final JPanel zenBar;
+    private final JButton exitZenBtn;
     private final PdfViewer pdfViewer;
     private final JPanel readerPages = new JPanel(new CardLayout());
     private final List<JComponent> textControls = new java.util.ArrayList<>();
@@ -204,13 +211,15 @@ public class ReaderPanel extends JPanel {
         nextBtn = ModernUiFactory.createFlatButton("След. >", currentTheme);
         nextBtn.addActionListener(e -> navigateForward());
 
-        typographyBtn = ModernUiFactory.createPrimaryButton("Aa Вид и Тема", currentTheme);
+        typographyBtn = ModernUiFactory.createPrimaryButton("Настройки чтения", currentTheme);
         typographyBtn.addActionListener(e -> openTypographyAndThemeDialog());
 
         autoScrollBtn = ModernUiFactory.createFlatButton("Автопрокрутка", currentTheme);
         autoScrollBtn.addActionListener(e -> toggleAutoScroll());
 
-        ttsBtn = ModernUiFactory.createFlatButton("Озвучка (TTS)", currentTheme);
+        ttsBtn = ModernUiFactory.createFlatButton(SPEAK_TEXT, currentTheme);
+        ttsBtn.setToolTipText("Озвучить выделение или текст текущей страницы");
+        ttsBtn.setEnabled(false);
         ttsBtn.addActionListener(e -> toggleTtsDialogOrStop());
 
         JButton addBookmarkBtn = ModernUiFactory.createFlatButton("+ Закладка", currentTheme);
@@ -223,20 +232,21 @@ public class ReaderPanel extends JPanel {
         dictBtn.addActionListener(e -> translateSelectedText());
 
         JButton zenBtn = ModernUiFactory.createFlatButton("Дзен (F11)", currentTheme);
+        zenBtn.getAccessibleContext().setAccessibleName("Включить дзен-режим");
         zenBtn.addActionListener(e -> toggleZenMode());
 
         primaryBar.add(backBtn);
+        primaryBar.add(typographyBtn);
+        primaryBar.add(ttsBtn);
+        primaryBar.add(zenBtn);
         primaryBar.add(tocBtn);
         primaryBar.add(prevBtn);
         primaryBar.add(nextBtn);
         primaryBar.add(pdfModeBtn);
-        primaryBar.add(typographyBtn);
         primaryBar.add(autoScrollBtn);
-        primaryBar.add(ttsBtn);
         primaryBar.add(addBookmarkBtn);
         primaryBar.add(addQuoteBtn);
         primaryBar.add(dictBtn);
-        primaryBar.add(zenBtn);
 
         JButton fontMinusBtn = ModernUiFactory.createFlatButton("A-", currentTheme);
         fontMinusBtn.getAccessibleContext().setAccessibleName("Уменьшить шрифт книги");
@@ -275,8 +285,7 @@ public class ReaderPanel extends JPanel {
         JLabel fontLabel = new JLabel("Шрифт:");
         JLabel brightnessLabel = new JLabel("Яркость:");
         brightnessLabel.setLabelFor(brightnessSlider);
-        textControls.addAll(List.of(typographyBtn, autoScrollBtn, ttsBtn, dictBtn,
-                fontLabel, fontMinusBtn, fontPlusBtn, searchBar));
+        textControls.addAll(List.of(autoScrollBtn, dictBtn, fontLabel, fontMinusBtn, fontPlusBtn, searchBar));
         secondaryBar.add(fontLabel);
         secondaryBar.add(fontMinusBtn);
         secondaryBar.add(fontPlusBtn);
@@ -287,7 +296,17 @@ public class ReaderPanel extends JPanel {
 
         topControlContainer.add(primaryBar, BorderLayout.NORTH);
         topControlContainer.add(secondaryBar, BorderLayout.SOUTH);
-        add(topControlContainer, BorderLayout.NORTH);
+        zenBar = new JPanel(new FlowLayout(FlowLayout.TRAILING, 8, 4));
+        exitZenBtn = ModernUiFactory.createFlatButton("Выйти из дзена", currentTheme);
+        exitZenBtn.setToolTipText("Выйти из дзен-режима (Esc или F11)");
+        exitZenBtn.addActionListener(e -> toggleZenMode());
+        zenBar.add(exitZenBtn);
+        zenBar.setVisible(false);
+        JPanel readerHeader = new JPanel(new BorderLayout());
+        readerHeader.setOpaque(false);
+        readerHeader.add(topControlContainer, BorderLayout.NORTH);
+        readerHeader.add(zenBar, BorderLayout.SOUTH);
+        add(readerHeader, BorderLayout.NORTH);
 
         tocListModel = new DefaultListModel<>();
         tocList = new JList<>(tocListModel);
@@ -619,6 +638,7 @@ public class ReaderPanel extends JPanel {
                 goToPosition(position, null);
             }
             pdfModeBtn.setVisible(hasPages && content.hasPdfText());
+            resetSpeechButton();
         }, ex -> {
             currentContent = null;
             if (ex instanceof BookFileMissingException) {
@@ -651,12 +671,8 @@ public class ReaderPanel extends JPanel {
     }
 
     private void setPdfView(boolean visible) {
-        if (visible != pdfView) {
-            if (visible) textTocVisible = tocScrollPane.isVisible();
-            tocScrollPane.setVisible(!visible && textTocVisible && !zenDistractionFree);
-            if (tocScrollPane.isVisible()) mainSplitPane.setDividerLocation(250);
-            pdfView = visible;
-        }
+        pdfView = visible;
+        updateTocVisibility();
         if (!visible) {
             pdfViewer.close();
             pdfSuspended = false;
@@ -667,6 +683,7 @@ public class ReaderPanel extends JPanel {
         tocBtn.setText(visible ? "Миниатюры" : "Оглавление");
         ((CardLayout) readerPages.getLayout()).show(readerPages, visible ? "pdf" : "text");
         mainSplitPane.revalidate();
+        resetSpeechButton();
     }
 
     private void togglePdfView() {
@@ -682,6 +699,7 @@ public class ReaderPanel extends JPanel {
         int chapter = currentContent.getPdfTextChapter(currentBook.getPdfPage());
         ReadingPosition position = chapter >= 0 && chapter != currentBook.getCurrentChapterIndex()
                 ? new ReadingPosition(chapter, 0, 0) : savedTextPosition(currentBook);
+        stopSpeech();
         setPdfView(false);
         currentBook.setPdfPageView(false);
         anchors = null;
@@ -705,6 +723,7 @@ public class ReaderPanel extends JPanel {
         if (closing || !pdfView || currentBook == null || currentContent == null) return;
         int direction = Integer.compare(page, currentBook.getPdfPage());
         if (direction == 0) return;
+        if (pdfViewer.cancelSpeechText()) resetSpeechButton();
         if (pdfViewer.isContinuous()) {
             pageSurface.cancelTransition();
             pdfViewer.showPage(page);
@@ -750,11 +769,9 @@ public class ReaderPanel extends JPanel {
 
     private void showBookError(String message, Throwable error) {
         showUnavailableBook(message);
-        var details = new javax.swing.JTextArea(error.getMessage() == null ? message : error.getMessage(), 3, 44);
-        details.setLineWrap(true);
-        details.setWrapStyleWord(true);
-        details.setEditable(false);
-        JOptionPane.showMessageDialog(this, new JScrollPane(details), message, JOptionPane.ERROR_MESSAGE);
+        var details = ModernUiFactory.dialogText(error.getMessage() == null ? message : error.getMessage(),
+                3, 44, currentTheme);
+        JOptionPane.showMessageDialog(this, details, message, JOptionPane.ERROR_MESSAGE);
     }
 
     public void goToChapterAndPage(int chapterIdx, int pageIdx) {
@@ -1193,24 +1210,37 @@ public class ReaderPanel extends JPanel {
     }
 
     private void toggleTocSidebar() {
-        boolean visible = tocScrollPane.isVisible();
-        tocScrollPane.setVisible(!visible);
-        if (!visible) {
-            mainSplitPane.setDividerLocation(250);
-        }
+        textTocVisible = !textTocVisible;
+        updateTocVisibility();
         mainSplitPane.revalidate();
+    }
+
+    private void updateTocVisibility() {
+        boolean show = textTocVisible && !pdfView && !zenDistractionFree;
+        boolean wasVisible = tocScrollPane.isVisible();
+        tocScrollPane.setVisible(show);
+        if (show && !wasVisible) mainSplitPane.setDividerLocation(250);
     }
 
     public void toggleZenMode() {
         zenDistractionFree = !zenDistractionFree;
-        topControlContainer.setVisible(!zenDistractionFree);
         if (zenDistractionFree) {
-            tocScrollPane.setVisible(false);
-            if (pdfView) pdfViewer.setThumbnailsVisible(false);
+            Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+            focusBeforeZen = focus != null && SwingUtilities.isDescendingFrom(focus, this) ? focus : null;
         }
+        topControlContainer.setVisible(!zenDistractionFree);
+        zenBar.setVisible(zenDistractionFree);
+        pdfViewer.setZenMode(zenDistractionFree);
+        updateTocVisibility();
         bottomStatusBar.setVisible(!zenDistractionFree || storageService.getSettings().isShowStatusBarInReader());
         revalidate();
         repaint();
+        if (zenDistractionFree || focusBeforeZen == null || !focusBeforeZen.isShowing()
+                || !focusBeforeZen.requestFocusInWindow()) {
+            if (pdfView) pdfViewer.focusPage();
+            else bookEditorPane.requestFocusInWindow();
+        }
+        if (!zenDistractionFree) focusBeforeZen = null;
     }
 
     private void adjustFontSize(int delta) {
@@ -1265,20 +1295,57 @@ public class ReaderPanel extends JPanel {
 
     private void toggleTtsDialogOrStop() {
         if (ttsService.isSpeaking()) {
-            ttsService.stop();
-            ttsBtn.setText("Озвучка (TTS)");
+            stopSpeech();
             return;
         }
-        if (currentContent == null || currentContent.getChapters().isEmpty()) return;
+        if (currentContent == null) return;
+        if (pdfView) {
+            if (pdfViewer.cancelSpeechText()) {
+                resetSpeechButton();
+                return;
+            }
+            Book book = currentBook;
+            int page = book.getPdfPage();
+            long version = speechVersion;
+            ttsBtn.setText("Загрузка текста PDF…");
+            ttsBtn.setToolTipText("Нажмите, чтобы отменить загрузку текста");
+            pdfViewer.readSpeechText(result -> {
+                if (version != speechVersion || book != currentBook || !pdfView) return;
+                resetSpeechButton();
+                if (page != book.getPdfPage()) return;
+                if (result.status().isEmpty()) {
+                    confirmSpeech(result.text(), result.selection() ? "выделенный текст" : "текущую страницу PDF");
+                } else {
+                    showSpeechMessage(result.status());
+                }
+            });
+            return;
+        }
+        if (currentChapterPages.isEmpty()) return;
 
+        String selection = bookEditorPane.getSelectedText();
+        if (selection != null && !selection.isBlank()) {
+            confirmSpeech(selection, "выделенный текст");
+        } else {
+            String text = HtmlSanitizer.htmlToPlainText(currentChapterPages.get(currentPageIndex));
+            boolean scrolling = chapterLayout.mode() == ReaderSettings.ReadingMode.SCROLL;
+            confirmSpeech(text, scrolling ? "текущую главу" : "текущую страницу");
+        }
+    }
+
+    private void confirmSpeech(String text, String source) {
+        if (text.isBlank()) {
+            showSpeechMessage("На этой странице нет текста для озвучивания.");
+            return;
+        }
+        int rate = storageService.getSettings().getTtsRateWpm();
         String[] options = {
                 "Без таймера сна", "Таймер сна: 15 мин", "Таймер сна: 30 мин", "Таймер сна: 60 мин"
         };
         int choice = JOptionPane.showOptionDialog(
                 this,
-                "Запустить голосовое чтение (TTS) текущей главы?\nСкорость речи: "
-                        + storageService.getSettings().getTtsRateWpm() + " слов/мин.",
-                "Голосовое чтение (TTS)",
+                "Озвучить " + source + "?\nСкорость речи: " + rate + " слов/мин.",
+                "Озвучивание",
                 JOptionPane.DEFAULT_OPTION,
                 JOptionPane.QUESTION_MESSAGE,
                 null,
@@ -1294,15 +1361,29 @@ public class ReaderPanel extends JPanel {
             default -> 0;
         };
 
-        String textToRead = bookEditorPane.getSelectedText();
-        if (textToRead == null || textToRead.isBlank()) {
-            String currentHtml = currentChapterPages.isEmpty() ? "" : currentChapterPages.get(currentPageIndex);
-            textToRead = HtmlSanitizer.htmlToPlainText(currentHtml);
-        }
+        long version = ++speechVersion;
+        ttsBtn.setText("Остановить озвучку");
+        ttsBtn.setToolTipText("Остановить голосовое чтение");
+        ttsService.speakText(text, rate, sleepMins, () -> SwingUtilities.invokeLater(() -> {
+            if (version == speechVersion) resetSpeechButton();
+        }));
+    }
 
-        ttsBtn.setText("Стоп озвучка");
-        ttsService.speakText(textToRead, storageService.getSettings().getTtsRateWpm(), sleepMins,
-                () -> SwingUtilities.invokeLater(() -> ttsBtn.setText("Озвучка (TTS)")));
+    private void showSpeechMessage(String message) {
+        JOptionPane.showMessageDialog(this, message, "Озвучивание", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void resetSpeechButton() {
+        ttsBtn.setText(SPEAK_TEXT);
+        ttsBtn.setToolTipText("Озвучить выделение или текст текущей страницы");
+        ttsBtn.setEnabled(currentContent != null && (pdfView || !currentContent.getChapters().isEmpty()));
+    }
+
+    private void stopSpeech() {
+        speechVersion++;
+        pdfViewer.cancelSpeechText();
+        if (ttsService.isSpeaking()) ttsService.stop();
+        resetSpeechButton();
     }
 
     private void createBookmarkAtCurrentPosition() {
@@ -1408,7 +1489,8 @@ public class ReaderPanel extends JPanel {
 
     private QuoteOptions chooseQuoteOptions() {
         JPanel panel = new JPanel(new GridLayout(0, 1, 6, 6));
-        panel.setOpaque(false);
+        panel.setBackground(currentTheme.getSurface());
+        panel.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
         JComboBox<String> colorCombo = new JComboBox<>(new String[]{
                 "Желтый маркер (#FDE047)",
                 "Мятно-зеленый (#86EFAC)",
@@ -1417,8 +1499,10 @@ public class ReaderPanel extends JPanel {
         });
         JTextField noteField = new JTextField();
         JLabel colorLabel = new JLabel("Цвет выделения:");
+        colorLabel.setForeground(currentTheme.getTextPrimary());
         colorLabel.setLabelFor(colorCombo);
         JLabel noteLabel = new JLabel("Заметка");
+        noteLabel.setForeground(currentTheme.getTextPrimary());
         noteLabel.setLabelFor(noteField);
         ModernUiFactory.styleComboBox(colorCombo, currentTheme);
         ModernUiFactory.styleTextField(noteField, currentTheme);
@@ -1557,7 +1641,7 @@ public class ReaderPanel extends JPanel {
     }
 
     public void openTypographyAndThemeDialog() {
-        ReaderTypographyDialog.show(this, storageService.getSettings(), currentTheme, theme -> {
+        ReaderTypographyDialog.show(this, storageService.getSettings(), currentTheme, pdfView, theme -> {
             currentTheme = theme;
             onThemeChangedGlobal.onThemeChanged(theme);
         }, () -> UiPersistenceErrors.defer(this, storageService, "Не удалось сохранить оформление.",
@@ -1580,6 +1664,7 @@ public class ReaderPanel extends JPanel {
     public void stopActiveFeatures() {
         pageSurface.cancelTransition();
         saveReadingProgress();
+        stopSpeech();
         if (pdfView) {
             pdfViewer.close();
             pdfSuspended = true;
@@ -1593,9 +1678,6 @@ public class ReaderPanel extends JPanel {
         clearSearch();
         if (autoScrollActive) {
             toggleAutoScroll();
-        }
-        if (ttsService.isSpeaking()) {
-            ttsService.stop();
         }
     }
 
@@ -1633,6 +1715,8 @@ public class ReaderPanel extends JPanel {
         topControlContainer.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, theme.getBorder()));
         applyToolbarTheme(primaryBar, theme);
         applyToolbarTheme(secondaryBar, theme);
+        zenBar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, theme.getBorder()));
+        applyToolbarTheme(zenBar, theme);
         ModernUiFactory.styleSlider(brightnessSlider, theme);
         ModernUiFactory.styleCheckBox(eyeCareCheckbox, theme);
         mainSplitPane.setBackground(theme.getSurface());
@@ -1640,10 +1724,7 @@ public class ReaderPanel extends JPanel {
         readerPages.setBackground(theme.getBackground());
         pageSurface.setBackground(theme.getBackground());
         bookEditorPane.setBackground(theme.getCardBackground());
-        bookEditorPane.setForeground(theme.getTextPrimary());
-        bookEditorPane.setCaretColor(theme.getTextPrimary());
-        bookEditorPane.setSelectionColor(theme.getAccent());
-        bookEditorPane.setSelectedTextColor(theme.getTextOnAccent());
+        ModernUiFactory.styleTextColors(bookEditorPane, theme);
         editorScrollPane.setBackground(theme.getCardBackground());
         editorScrollPane.setBorder(FocusCue.border(null, theme.getTextPrimary(), bookEditorPane));
         editorScrollPane.getViewport().setBackground(theme.getCardBackground());

@@ -18,6 +18,7 @@ public class ThemePalette {
     private final Color textOnAccent;
     private final Color controlBorder;
     private final Color backdrop;
+    private final Color strongestBackdrop;
     private final boolean dark;
 
     public static final Map<String, ThemePalette> PRESETS = new LinkedHashMap<>();
@@ -80,13 +81,16 @@ public class ThemePalette {
         this.cardBackground = cardBackground;
         this.border = border;
         this.textPrimary = textPrimary;
-        this.textSecondary = textSecondary;
         this.accent = accent;
         this.dark = dark;
         backdrop = UiColors.mix(background, accent, dark ? 0.09 : 0.06);
-        accentText = UiColors.withContrast(accent, textPrimary, 4.5, background, surface, cardBackground, backdrop);
+        Color backdropLine = UiColors.mix(backdrop, accent, backdropLineAlpha() / 255.0);
+        strongestBackdrop = UiColors.mix(backdropLine, accent, backdropGlowAlpha() / 255.0);
+        Color[] surfaces = {background, surface, cardBackground, strongestBackdrop};
+        this.textSecondary = UiColors.withContrast(textSecondary, textPrimary, 4.5, surfaces);
+        accentText = UiColors.withContrast(accent, textPrimary, 4.5, surfaces);
         textOnAccent = UiColors.contrastingText(accent);
-        controlBorder = UiColors.withContrast(border, textSecondary, 3, background, surface, cardBackground, backdrop);
+        controlBorder = UiColors.withContrast(border, this.textSecondary, 3, surfaces);
     }
 
     public String getId() { return id; }
@@ -102,6 +106,9 @@ public class ThemePalette {
     public Color getTextOnAccent() { return textOnAccent; }
     public Color getControlBorder() { return controlBorder; }
     Color getBackdrop() { return backdrop; }
+    Color getStrongestBackdrop() { return strongestBackdrop; }
+    int backdropLineAlpha() { return dark ? 32 : 22; }
+    int backdropGlowAlpha() { return dark ? 26 : 20; }
     public boolean isDark() { return dark; }
 
     public static String toHex(Color c) {

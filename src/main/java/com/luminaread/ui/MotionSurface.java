@@ -2,6 +2,7 @@ package com.luminaread.ui;
 
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.RootPaneContainer;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.AlphaComposite;
@@ -13,6 +14,7 @@ import java.awt.Graphics2D;
 import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Window;
 import java.awt.image.BufferedImage;
 
 /** Paints a short-lived image of the old view over the live, interactive Swing components. */
@@ -111,6 +113,12 @@ class MotionSurface extends JPanel {
     static boolean animationsEnabled(Component component) {
         for (Component ancestor = component; ancestor != null; ancestor = ancestor.getParent()) {
             if (ancestor instanceof MotionSurface surface) return surface.animationsEnabled;
+        }
+        for (Window owner = SwingUtilities.getWindowAncestor(component); owner != null; owner = owner.getOwner()) {
+            if (owner instanceof RootPaneContainer window
+                    && window.getRootPane().getClientProperty(MotionSurface.class) instanceof Boolean enabled) {
+                return enabled;
+            }
         }
         return false;
     }

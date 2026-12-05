@@ -14,8 +14,6 @@ import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.SwingWorker;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.Component;
@@ -50,6 +48,7 @@ final class BackupSection extends JPanel {
     private final JLabel restoreStatus = new JLabel();
     private final JPanel recovery = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
     private BackupTask<?> active;
+    private ThemePalette currentTheme = ThemePalette.byId(null);
     private boolean closed;
 
     BackupSection(LibraryStorageService library, Runnable onLibraryMerged) {
@@ -95,6 +94,7 @@ final class BackupSection extends JPanel {
     }
 
     void applyTheme(ThemePalette theme) {
+        currentTheme = theme;
         setBackground(theme.getSurface());
         title.setForeground(theme.getTextPrimary());
         status.setForeground(theme.getTextSecondary());
@@ -194,12 +194,7 @@ final class BackupSection extends JPanel {
         if (!preview.issues().isEmpty()) {
             message += "\nДубликаты, пропуски и конфликты\n• " + String.join("\n• ", preview.issues());
         }
-        var details = new JTextArea(message, 12, 48);
-        details.setEditable(false);
-        details.setLineWrap(true);
-        details.setWrapStyleWord(true);
-        details.setCaretPosition(0);
-        var scroll = new JScrollPane(details);
+        var scroll = ModernUiFactory.dialogText(message, 12, 48, currentTheme);
         Object[] choices = {"Объединить", "Отмена"};
         int answer = JOptionPane.showOptionDialog(this, scroll, "Объединение библиотек",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, choices, choices[1]);
@@ -344,10 +339,7 @@ final class BackupSection extends JPanel {
     }
 
     private void showDetails(String reason, String title) {
-        var details = new JTextArea(reason, 4, 42);
-        details.setLineWrap(true);
-        details.setWrapStyleWord(true);
-        details.setEditable(false);
-        JOptionPane.showMessageDialog(this, new JScrollPane(details), title, JOptionPane.ERROR_MESSAGE);
+        var details = ModernUiFactory.dialogText(reason, 4, 42, currentTheme);
+        JOptionPane.showMessageDialog(this, details, title, JOptionPane.ERROR_MESSAGE);
     }
 }

@@ -43,8 +43,29 @@ class TtsLifecycleTest {
                 TtsService.buildMacProcess(text, 175).command());
         assertEquals(java.util.List.of("espeak", "-s", "175", "--", text),
                 TtsService.buildLinuxProcess(text, 175, false).command());
-        assertEquals(java.util.List.of("spd-say", "-r", "0", "--", text),
+        assertEquals(java.util.List.of("spd-say", "--wait", "-r", "0", "--", text),
                 TtsService.buildLinuxProcess(text, 175, true).command());
+    }
+
+    @Test @EnabledOnOs({OS.MAC, OS.LINUX})
+    void readsLongChaptersInOrderWithoutTruncation() throws Exception {
+        var segments = new java.util.ArrayList<String>();
+        TtsEngine engine = new TtsEngine() {
+            @Override public ProcessBuilder buildProcess(String text, int rate) {
+                segments.add(text);
+                return new ProcessBuilder("/bin/sh", "-c", "exit 0");
+            }
+            @Override public boolean isAvailable() { return true; }
+        };
+        var service = new TtsService(engine);
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        String text = "A long passage. ".repeat(900) + "The end.";
+        try {
+            service.speakText(text, 175, 0, finished::countDown);
+            assertTrue(finished.await(5, TimeUnit.SECONDS));
+            assertTrue(segments.size() > 1);
+            assertEquals(text, String.join(" ", segments));
+        } finally { service.stop(); }
     }
 
     @Test void missingSpeechEngineStopsPlaybackAndNotifiesCaller() throws Exception {

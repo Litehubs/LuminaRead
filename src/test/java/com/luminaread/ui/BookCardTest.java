@@ -43,6 +43,37 @@ class BookCardTest {
     }
 
     @Test
+    void clearsHoverImmediatelyOnInvalidationAndDoesNotRestoreItOnShow() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var surface = new MotionSurface();
+            surface.setLayout(null);
+            surface.setSize(40, 40);
+            var card = new BookCard(0, Color.WHITE);
+            card.setBackground(Color.BLACK);
+            card.setBounds(0, 0, 40, 40);
+            surface.add(card);
+            surface.addNotify();
+            try {
+                card.setHovered(true);
+                assertNotEquals(Color.BLACK.getRGB(), paint(card).getRGB(20, 20));
+                surface.setAnimationsEnabled(true);
+                card.clearHover();
+                assertEquals(Color.BLACK.getRGB(), paint(card).getRGB(20, 20));
+
+                surface.setAnimationsEnabled(false);
+                card.setHovered(true);
+                assertNotEquals(Color.BLACK.getRGB(), paint(card).getRGB(20, 20));
+                surface.setVisible(false);
+                card.setHovered(true);
+                surface.setVisible(true);
+                assertEquals(Color.BLACK.getRGB(), paint(card).getRGB(20, 20));
+            } finally {
+                surface.removeNotify();
+            }
+        });
+    }
+
+    @Test
     void hitsTheCardUnderAChildAndChangesTargetWhenTheViewportScrolls() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var root = new JPanel(null);

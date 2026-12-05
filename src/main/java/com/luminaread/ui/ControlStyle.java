@@ -20,10 +20,14 @@ import javax.swing.plaf.basic.BasicCheckBoxUI;
 import javax.swing.plaf.basic.BasicComboBoxUI;
 import javax.swing.plaf.basic.BasicComboPopup;
 import javax.swing.plaf.basic.BasicGraphicsUtils;
+import javax.swing.plaf.basic.BasicListUI;
+import javax.swing.plaf.basic.BasicPopupMenuUI;
 import javax.swing.plaf.basic.BasicProgressBarUI;
 import javax.swing.plaf.basic.BasicRadioButtonUI;
 import javax.swing.plaf.basic.BasicScrollBarUI;
+import javax.swing.plaf.basic.BasicScrollPaneUI;
 import javax.swing.plaf.basic.BasicSliderUI;
+import javax.swing.plaf.basic.ComboPopup;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Component;
@@ -40,6 +44,7 @@ final class ControlStyle {
     private ControlStyle() {}
 
     static void button(JButton button, ThemePalette theme, boolean primary) {
+        HoverEffect.install(button);
         if (!(button.getUI() instanceof Button)) button.setUI(new Button());
         button.putClientProperty(ThemePalette.class, theme);
         button.setForeground(primary ? theme.getTextOnAccent() : theme.getTextPrimary());
@@ -79,11 +84,12 @@ final class ControlStyle {
 
     static void choice(AbstractButton button, ThemePalette theme) {
         boolean radio = button instanceof JRadioButton;
-        if (radio && !(button.getUI() instanceof BasicRadioButtonUI)) {
-            button.setUI(new BasicRadioButtonUI());
-        } else if (button instanceof JCheckBox && !(button.getUI() instanceof BasicCheckBoxUI)) {
-            button.setUI(new BasicCheckBoxUI());
+        if (radio && !(button.getUI() instanceof Radio)) {
+            button.setUI(new Radio());
+        } else if (button instanceof JCheckBox && !(button.getUI() instanceof Check)) {
+            button.setUI(new Check());
         }
+        button.putClientProperty(ThemePalette.class, theme);
         button.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         button.setForeground(theme.getTextPrimary());
         button.setOpaque(false);
@@ -117,6 +123,12 @@ final class ControlStyle {
         slider.setOpaque(false);
         slider.setForeground(theme.getTextPrimary());
         if (!(slider.getUI() instanceof Slider)) slider.setUI(new Slider(slider));
+        if (slider.getLabelTable() != null) {
+            var labels = slider.getLabelTable().elements();
+            while (labels.hasMoreElements()) {
+                if (labels.nextElement() instanceof JComponent label) label.setForeground(theme.getTextPrimary());
+            }
+        }
         slider.repaint();
     }
 
@@ -158,22 +170,29 @@ final class ControlStyle {
         }
     }
 
+    private static void paintLabel(Graphics graphics, AbstractButton button, Rectangle bounds, String text) {
+        graphics.setColor(button.isEnabled() ? button.getForeground() : theme(button).getTextSecondary());
+        BasicGraphicsUtils.drawStringUnderlineCharAt(graphics, text, button.getDisplayedMnemonicIndex(),
+                bounds.x, bounds.y + graphics.getFontMetrics().getAscent());
+    }
+
     private static final class Button extends BasicButtonUI {
         @Override public void paint(Graphics graphics, JComponent component) {
             var button = (JButton) component;
             var model = button.getModel();
             ThemePalette theme = theme(button);
-            Color fill = button.getBackground();
+            Color fill = button.isEnabled() ? button.getBackground() : theme.getSurface();
             Color text = button.getForeground();
             boolean pressed = model.isArmed() && model.isPressed();
-            if (button.isEnabled() && !button.isPaintingForPrint() && (pressed || model.isRollover())) {
-                double amount = pressed ? 0.16 : 0.08;
-                Color shaded = UiColors.mix(fill, text, amount);
-                fill = UiColors.contrast(shaded, text) >= 4.5
-                        ? shaded : UiColors.mix(fill, UiColors.contrastingText(text), amount);
+            if (FocusCue.interactive(button)) {
+                double amount = pressed ? 0.16 : 0.08 * HoverTracker.buttonHoverStrength(button);
+                if (amount > 0) {
+                    Color shaded = UiColors.mix(fill, text, amount);
+                    fill = UiColors.contrast(shaded, text) >= 4.5
+                            ? shaded : UiColors.mix(fill, UiColors.contrastingText(text), amount);
+                }
             }
-            Color edge = button.getBackground().equals(theme.getSurface()) ? theme.getControlBorder() : fill;
-            roundFace(graphics, button, fill, edge, FocusCue.visible(button));
+            roundFace(graphics, button, fill, theme.getControlBorder(), FocusCue.visible(button));
             super.paint(graphics, component);
         }
 
@@ -184,16 +203,15 @@ final class ControlStyle {
 
         @Override protected void paintText(Graphics graphics, AbstractButton button,
                                            Rectangle bounds, String text) {
-            Color foreground = button.isEnabled() ? button.getForeground()
-                    : UiColors.withContrast(theme(button).getTextSecondary(), button.getForeground(), 4.5,
-                            button.getBackground());
-            graphics.setColor(foreground);
-            BasicGraphicsUtils.drawStringUnderlineCharAt(graphics, text, button.getDisplayedMnemonicIndex(),
-                    bounds.x, bounds.y + graphics.getFontMetrics().getAscent());
+            paintLabel(graphics, button, bounds, text);
         }
     }
 
     private static final class Combo extends BasicComboBoxUI {
+        @Override protected ComboPopup createPopup() {
+            return new ThemedComboPopup(comboBox);
+        }
+
         @Override protected JButton createArrowButton() {
             JButton arrow = new JButton() {
                 @Override protected void paintComponent(Graphics graphics) {
@@ -218,11 +236,7 @@ final class ControlStyle {
         }
 
         void updateColors(ThemePalette theme) {
-            listBox.setBackground(theme.getCardBackground());
-            listBox.setForeground(theme.getTextPrimary());
-            if (popup instanceof BasicComboPopup menu) {
-                menu.setBorder(BorderFactory.createLineBorder(theme.getControlBorder()));
-            }
+            ((ThemedComboPopup) popup).applyTheme(theme);
         }
 
         @Override public void paint(Graphics graphics, JComponent component) {
@@ -243,9 +257,46 @@ final class ControlStyle {
         }
     }
 
+    private static final class ThemedComboPopup extends BasicComboPopup {
+        ThemedComboPopup(JComboBox<Object> combo) {
+            super(combo);
+            setUI(new BasicPopupMenuUI());
+            list.setUI(new BasicListUI());
+            scroller.setUI(new BasicScrollPaneUI());
+            setOpaque(true);
+            scroller.setViewportBorder(null);
+        }
+
+        void applyTheme(ThemePalette theme) {
+            Color surface = theme.getCardBackground();
+            setBorder(BorderFactory.createLineBorder(theme.getControlBorder()));
+            setBackground(surface);
+            scroller.setBackground(surface);
+            scroller.getViewport().setBackground(surface);
+            list.setBackground(surface);
+            list.setForeground(theme.getTextPrimary());
+            list.setSelectionBackground(theme.getAccent());
+            list.setSelectionForeground(theme.getTextOnAccent());
+            scroll(scroller, theme);
+            repaint();
+        }
+    }
+
     private static final class Progress extends BasicProgressBarUI {
         @Override protected Color getSelectionForeground() { return theme(progressBar).getTextOnAccent(); }
         @Override protected Color getSelectionBackground() { return theme(progressBar).getTextPrimary(); }
+    }
+
+    private static final class Check extends BasicCheckBoxUI {
+        @Override protected void paintText(Graphics graphics, AbstractButton button, Rectangle bounds, String text) {
+            paintLabel(graphics, button, bounds, text);
+        }
+    }
+
+    private static final class Radio extends BasicRadioButtonUI {
+        @Override protected void paintText(Graphics graphics, AbstractButton button, Rectangle bounds, String text) {
+            paintLabel(graphics, button, bounds, text);
+        }
     }
 
     private record ChoiceMark(ThemePalette theme, boolean radio) implements Icon {
@@ -312,6 +363,8 @@ final class ControlStyle {
     private static final class Slider extends BasicSliderUI {
         Slider(JSlider slider) { super(slider); }
 
+        @Override protected Dimension getThumbSize() { return new Dimension(19, 19); }
+
         @Override public void paintFocus(Graphics graphics) {
             // The thumb carries the focus indicator.
         }
@@ -331,18 +384,40 @@ final class ControlStyle {
             }
         }
 
+        @Override protected void paintMinorTickForHorizSlider(Graphics graphics, Rectangle bounds, int x) {
+            graphics.setColor(theme(slider).getControlBorder());
+            super.paintMinorTickForHorizSlider(graphics, bounds, x);
+        }
+
+        @Override protected void paintMajorTickForHorizSlider(Graphics graphics, Rectangle bounds, int x) {
+            graphics.setColor(theme(slider).getControlBorder());
+            super.paintMajorTickForHorizSlider(graphics, bounds, x);
+        }
+
+        @Override protected void paintMinorTickForVertSlider(Graphics graphics, Rectangle bounds, int y) {
+            graphics.setColor(theme(slider).getControlBorder());
+            super.paintMinorTickForVertSlider(graphics, bounds, y);
+        }
+
+        @Override protected void paintMajorTickForVertSlider(Graphics graphics, Rectangle bounds, int y) {
+            graphics.setColor(theme(slider).getControlBorder());
+            super.paintMajorTickForVertSlider(graphics, bounds, y);
+        }
+
         @Override public void paintThumb(Graphics graphics) {
             Graphics2D g = smooth(graphics);
             try {
                 ThemePalette theme = theme(slider);
                 Rectangle thumb = thumbRect;
-                int x = thumb.x + thumb.width / 2 - 6;
-                int y = thumb.y + thumb.height / 2 - 6;
+                int x = thumb.x + thumb.width / 2 - 5;
+                int y = thumb.y + thumb.height / 2 - 5;
+                g.setColor(theme.getCardBackground());
+                g.fillOval(x - 2, y - 2, 15, 15);
                 g.setColor(theme.getAccentText());
-                g.fillOval(x, y, 13, 13);
+                g.fillOval(x, y, 11, 11);
                 if (FocusCue.visible(slider)) {
                     g.setColor(theme.getTextPrimary());
-                    g.drawOval(x - 2, y - 2, 17, 17);
+                    g.drawOval(x - 4, y - 4, 18, 18);
                 }
             } finally {
                 g.dispose();

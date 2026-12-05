@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -59,9 +58,8 @@ class RanobeOfflineTest {
             assertTrue(persisted.contains("<b>") && persisted.contains("<em>") && persisted.contains("<blockquote>"), persisted);
             assertFalse(persisted.contains("illustration.png"), persisted);
 
-            click(initial, "← Назад в каталог ранобэ");
             offline.set(true);
-            edt(() -> { offlineTab(initial).setSelectedIndex(3); return null; });
+            click(initial, "На устройстве");
             await(() -> button(initial, "Читать") != null);
             click(initial, "Читать");
             await(() -> editorText(initial).contains("Последняя строка главы"));
@@ -120,8 +118,34 @@ class RanobeOfflineTest {
         }
     }
 
+    @Test void restrictedChapterExplainsWhyDownloadIsUnavailable() throws Exception {
+        var store = new ChapterStore(home.resolve("offline"));
+        var restricted = new RanobeChapter("title|1|8|9", "1", "8", "Закрытая глава", "9", "Команда", false);
+        var offline = new AtomicBoolean();
+        var unexpectedRequests = new AtomicInteger();
+        var service = service(offline, unexpectedRequests, () -> fail("Restricted download reached the source"),
+                List.of(restricted));
+        RanobePanel panel = edt(() -> panel(service, store, offline, unexpectedRequests, true));
+        try {
+            await(() -> button(panel, "Открыть ранобэ 📜") != null);
+            click(panel, "Открыть ранобэ 📜");
+            await(() -> labels(panel).stream().anyMatch(label ->
+                    "Источник не разрешает скачивать выбранную главу.".equals(label.getText())));
+            assertFalse(edt(() -> button(panel, "Скачать текст главы").isEnabled()));
+            assertTrue(store.list().isEmpty());
+            assertEquals(0, unexpectedRequests.get());
+        } finally {
+            dispose(panel);
+        }
+    }
+
     private RanobeService service(AtomicBoolean offline, AtomicInteger unexpected,
                                   Callable<RanobeChapterContent> download) {
+        return service(offline, unexpected, download, List.of(CHAPTER));
+    }
+
+    private RanobeService service(AtomicBoolean offline, AtomicInteger unexpected,
+                                  Callable<RanobeChapterContent> download, List<RanobeChapter> chapters) {
         return new RanobeService(null, new RanobeStateRepository(home.resolve("ranobe.json"))) {
             @Override public List<RanobeItem> searchRanobe(String query) {
                 guard(offline, unexpected);
@@ -135,7 +159,7 @@ class RanobeOfflineTest {
 
             @Override public List<RanobeChapter> fetchChapters(String id) {
                 guard(offline, unexpected);
-                return List.of(new RanobeChapter(CHAPTER));
+                return chapters.stream().map(RanobeChapter::new).toList();
             }
 
             @Override public RanobeChapterContent fetchChapterContent(com.luminaread.model.ranobe.RanobeChapter chapter,
@@ -176,11 +200,6 @@ class RanobeOfflineTest {
         if (editor == null) return "";
         var document = editor.getDocument();
         return document.getText(0, document.getLength());
-    }
-
-    private static JComboBox<?> offlineTab(Container panel) {
-        return visible(panel, JComboBox.class).stream().filter(combo -> combo.getItemCount() == 4
-                && "На устройстве".equals(combo.getItemAt(3))).findFirst().orElseThrow();
     }
 
     private static List<JLabel> labels(Container panel) {
