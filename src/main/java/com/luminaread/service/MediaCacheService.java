@@ -1,5 +1,6 @@
 package com.luminaread.service;
 
+import com.luminaread.service.manga.MangaPageData;
 import javax.imageio.ImageIO;
 import com.luminaread.util.ImageSizeGuard;
 import java.awt.Graphics2D;
@@ -9,13 +10,14 @@ import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.*;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 public class MediaCacheService implements IMediaCacheService {
 
@@ -39,13 +41,15 @@ public class MediaCacheService implements IMediaCacheService {
     ));
 
     private static final long MAX_CACHE_PIXELS = 32_000_000L;
-    private final Map<String, BufferedImage> memoryCache = new LinkedHashMap<>(70, 0.75f, true);
+    private record ImageCacheKey(String url, boolean mangaPage) {}
+
+    private final Map<ImageCacheKey, BufferedImage> memoryCache = new LinkedHashMap<>(70, 0.75f, true);
     private long cachedPixels;
 
-    private synchronized BufferedImage cachedImage(String url) { return memoryCache.get(url); }
+    private synchronized BufferedImage cachedImage(ImageCacheKey key) { return memoryCache.get(key); }
 
-    private synchronized void cacheImage(String url, BufferedImage image) {
-        BufferedImage previous = memoryCache.put(url, image);
+    private synchronized void cacheImage(ImageCacheKey key, BufferedImage image) {
+        BufferedImage previous = memoryCache.put(key, image);
         if (previous != null) cachedPixels -= (long) previous.getWidth() * previous.getHeight();
         cachedPixels += (long) image.getWidth() * image.getHeight();
         var entries = memoryCache.entrySet().iterator();
@@ -77,17 +81,29 @@ public class MediaCacheService implements IMediaCacheService {
 
     @Override
     public BufferedImage loadImageCached(String urlStr, List<String> failoverServers) {
+        return loadImageCached(urlStr, failoverServers, false, url -> downloadAndDecode(url, null));
+    }
+
+    @Override
+    public BufferedImage loadMangaPageCached(String urlStr, List<String> failoverServers) {
+        return loadImageCached(urlStr, failoverServers, true,
+                url -> downloadAndDecode(url, null, this::decodeMangaPage));
+    }
+
+    private BufferedImage loadImageCached(String urlStr, List<String> failoverServers, boolean mangaPage,
+                                          Function<String, BufferedImage> download) {
         if (urlStr == null || urlStr.trim().isEmpty()) {
             return null;
         }
         urlStr = urlStr.trim();
 
-        BufferedImage cached = cachedImage(urlStr);
+        var key = new ImageCacheKey(urlStr, mangaPage);
+        BufferedImage cached = cachedImage(key);
         if (cached != null) return cached;
 
-        BufferedImage img = downloadAndDecode(urlStr, null);
+        BufferedImage img = download.apply(urlStr);
         if (img != null) {
-            cacheImage(urlStr, img);
+            cacheImage(key, img);
             return img;
         }
 
@@ -98,11 +114,12 @@ public class MediaCacheService implements IMediaCacheService {
 
         if (serversToTry != null) {
             for (String altServer : serversToTry) {
+                if (Thread.currentThread().isInterrupted()) return null;
                 String altUrl = replaceHost(urlStr, altServer);
                 if (altUrl != null && !altUrl.equals(urlStr)) {
-                    BufferedImage altImg = downloadAndDecode(altUrl, null);
+                    BufferedImage altImg = download.apply(altUrl);
                     if (altImg != null) {
-                        cacheImage(urlStr, altImg);
+                        cacheImage(key, altImg);
                         return altImg;
                     }
                 }
@@ -204,6 +221,10 @@ public class MediaCacheService implements IMediaCacheService {
 
     @Override
     public BufferedImage downloadAndDecode(String urlStr, String referer) {
+        return downloadAndDecode(urlStr, referer, this::decodeBytes);
+    }
+
+    private BufferedImage downloadAndDecode(String urlStr, String referer, Function<byte[], BufferedImage> decode) {
         if (urlStr == null || urlStr.trim().isEmpty()) {
             return null;
         }
@@ -212,11 +233,21 @@ public class MediaCacheService implements IMediaCacheService {
             if (bytes == null || bytes.length == 0) {
                 return null;
             }
-            return decodeBytes(bytes);
+            return decode.apply(bytes);
         } catch (Exception ex) {
             logFallback("Не удалось получить изображение", ex);
         }
         return null;
+    }
+
+    private BufferedImage decodeMangaPage(byte[] bytes) {
+        if (bytes.length > maxImageBytes) return null;
+        try {
+            return MangaPageData.decode(bytes, maxImageBytes);
+        } catch (IOException | RuntimeException | LinkageError ex) {
+            logFallback("Не удалось прочитать изображение страницы манги", ex);
+            return decodeBytes(bytes);
+        }
     }
 
     public BufferedImage decodeBytes(byte[] bytes) {

@@ -326,7 +326,7 @@ public class RanobePanel extends JPanel {
         searchField.addActionListener(e -> startSearchFromField());
         searchButton.addActionListener(e -> startSearchFromField());
 
-        JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton, ON_DEVICE);
+        JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
         return new CatalogExploreView("Ранобэ и новеллы",
                 authBtn, filters, searchField, searchButton, updates, gridContainer, statusLabel);
     }

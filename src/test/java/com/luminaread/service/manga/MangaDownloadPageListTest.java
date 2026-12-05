@@ -12,6 +12,27 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class MangaDownloadPageListTest {
+    @Test void offlineDownloadsUseTheAdvertisedDownloadServerAfterCatalogDiscovery() throws IOException {
+        var client = new MangaLibClient();
+        String defaultDownload = client.imageServer(true);
+        client.applyImageServers(Json.parse("""
+                {"data":{"imageServers":[
+                  {"id":"main","url":"https://read.example","site_ids":[1,3]},
+                  {"id":"download","url":"https://other-site.example","site_ids":[2]},
+                  {"id":"download","url":"https://broken url","site_ids":[1]},
+                  {"id":"compress","url":"https://files.example","site_ids":[1]},
+                  {"id":"download","url":"https://files.example/","site_ids":[1,3]}
+                ]}}
+                """));
+        assertEquals("https://read.example", client.imageServer(false));
+        assertEquals("https://files.example", client.imageServer(true));
+
+        client.applyImageServers(Json.parse("""
+                {"data":{"imageServers":[{"id":"main","url":"https://read.example","site_ids":[1]}]}}
+                """));
+        assertEquals(defaultDownload, client.imageServer(true));
+    }
+
     @Test void mangaLibAndRemangaRejectIncompleteListsOnlyForDownload() throws IOException {
         var mangaLib = Json.parse("""
                 {"data":{"pages":[{"url":"/one.jpg"},{"url":null},{"url":"/three.jpg"}]}}

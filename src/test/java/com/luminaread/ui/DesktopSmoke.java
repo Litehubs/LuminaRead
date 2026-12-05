@@ -1307,6 +1307,11 @@ public final class DesktopSmoke {
                 networkCalls.incrementAndGet();
                 throw new AssertionError("Offline manga image accessed the network");
             }
+
+            @Override public BufferedImage loadMangaPageCached(String url) {
+                networkCalls.incrementAndGet();
+                throw new AssertionError("Offline manga image accessed the network");
+            }
         };
         var ranobeSource = new RanobeService() {
             @Override public List<RanobeChapter> fetchChapters(String id) {
@@ -1340,7 +1345,7 @@ public final class DesktopSmoke {
                 window[0].setLocationRelativeTo(owner);
                 window[0].setVisible(true);
                 if (run == OfflineRun.RESUME) require(manga[0].resumeReading(mangaId), "resume manga");
-                else button(find(manga[0], CatalogExploreView.class), "На устройстве").doClick(0);
+                else selectItem(find(find(manga[0], CatalogExploreView.class), JComboBox.class, "Раздел:"), "На устройстве");
             });
             if (run != OfflineRun.RESUME) openDownloaded(manga[0], "manga");
             await(() -> {
@@ -1358,7 +1363,7 @@ public final class DesktopSmoke {
                 window[0].setContentPane(ranobe[0]);
                 window[0].validate();
                 if (run == OfflineRun.RESUME) require(ranobe[0].resumeReading(novelId), "resume novel");
-                else button(find(ranobe[0], CatalogExploreView.class), "На устройстве").doClick(0);
+                else selectItem(find(find(ranobe[0], CatalogExploreView.class), JComboBox.class, "Раздел:"), "На устройстве");
             });
             if (run != OfflineRun.RESUME) openDownloaded(ranobe[0], "novel");
             await(() -> {

@@ -82,16 +82,11 @@ final class CatalogExploreView extends JPanel {
         }
     }
 
-    static JPanel filters(JComboBox<String> category, JComboBox<String> source, JButton clearHistory, int onDeviceIndex) {
+    static JPanel filters(JComboBox<String> category, JComboBox<?> source, JButton clearHistory) {
         JPanel filters = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 3));
         filters.setOpaque(false);
         filters.setAlignmentX(Component.LEFT_ALIGNMENT);
         addFilter(filters, "Раздел:", category);
-        JButton onDevice = new JButton("На устройстве");
-        onDevice.setEnabled(category.getSelectedIndex() != onDeviceIndex);
-        onDevice.addActionListener(event -> category.setSelectedIndex(onDeviceIndex));
-        category.addActionListener(event -> onDevice.setEnabled(category.getSelectedIndex() != onDeviceIndex));
-        filters.add(onDevice);
         if (source != null) {
             addFilter(filters, "Источник:", source);
         }
@@ -99,7 +94,7 @@ final class CatalogExploreView extends JPanel {
         return filters;
     }
 
-    private static void addFilter(JPanel filters, String caption, JComboBox<String> combo) {
+    private static void addFilter(JPanel filters, String caption, JComboBox<?> combo) {
         JLabel label = new JLabel(caption);
         label.setLabelFor(combo);
         filters.add(label);

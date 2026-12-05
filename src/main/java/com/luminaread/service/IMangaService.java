@@ -33,6 +33,10 @@ public interface IMangaService {
 
     BufferedImage loadImageCached(String urlStr);
 
+    default BufferedImage loadMangaPageCached(String urlStr) {
+        return loadImageCached(urlStr);
+    }
+
     CatalogPreferences preferences();
 
     void saveMangaState(Map<String, MangaItem> favorites,

@@ -152,6 +152,11 @@ public class MangaService implements IMangaService {
     }
 
     @Override
+    public BufferedImage loadMangaPageCached(String urlStr) {
+        return mediaCacheService.loadMangaPageCached(urlStr, mangaLibClient.getKnownImageServers());
+    }
+
+    @Override
     public synchronized void saveMangaState(Map<String, MangaItem> favorites,
                                            Map<String, MangaItem> history,
                                            Map<String, String> lastReadChapterMap) {
