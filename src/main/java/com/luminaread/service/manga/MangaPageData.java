@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 
 public final class MangaPageData {
+    private static final int MAX_STRIP_HEIGHT = 32_768;
+
     private MangaPageData() {}
 
     public static byte[] encode(BufferedImage image) throws IOException {
@@ -39,7 +41,7 @@ public final class MangaPageData {
 
     public static BufferedImage decode(byte[] bytes) throws IOException {
         if (bytes == null || bytes.length > ChapterStore.MAX_PART_BYTES
-                || ImageSizeGuard.inspect(bytes) != ImageSizeGuard.Result.ACCEPTABLE) {
+                || ImageSizeGuard.inspect(bytes, MAX_STRIP_HEIGHT) != ImageSizeGuard.Result.ACCEPTABLE) {
             throw new IOException("Изображение страницы недоступно, повреждено или превышает допустимый размер.");
         }
         BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));

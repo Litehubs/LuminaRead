@@ -96,7 +96,7 @@ final class RemoteImageFetcher {
     }
 
     private static HttpGet imageRequest(URI address, String referer) {
-        HttpGet request = new HttpGet(address);
+        HttpGet request = new HttpGet(address.toASCIIString());
         request.setHeader("User-Agent", BROWSER_UA);
         request.setHeader("Accept", "image/avif,image/webp,image/apng,image/png,image/jpeg,image/*");
         String host = address.getHost().toLowerCase(Locale.ROOT);

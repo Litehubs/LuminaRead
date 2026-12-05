@@ -10,6 +10,27 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MediaDownloadLimitTest {
+    @Test void sendsNonAsciiImagePathsAndQueriesAsUtf8WithoutReencodingEscapes() throws Exception {
+        var loopback = InetAddress.getByName("127.0.0.1");
+        var server = HttpServer.create(new InetSocketAddress(loopback, 0), 0);
+        var received = new java.util.concurrent.atomic.AtomicReference<java.net.URI>();
+        server.createContext("/", exchange -> {
+            received.set(exchange.getRequestURI());
+            exchange.sendResponseHeaders(200, 1);
+            try (var body = exchange.getResponseBody()) { body.write(1); }
+        });
+        server.start();
+        try {
+            var media = new MediaCacheService(100, new ImageUrlPolicy(host -> new InetAddress[]{loopback}, true));
+            String url = "http://images.fixture.invalid:" + server.getAddress().getPort() + "/глава%20one?q=я%2F";
+            assertArrayEquals(new byte[]{1}, media.downloadImageBytes(url, null));
+            assertEquals("/%D0%B3%D0%BB%D0%B0%D0%B2%D0%B0%20one", received.get().getRawPath());
+            assertEquals("q=%D1%8F%2F", received.get().getRawQuery());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test void connectsToTheValidatedAddressAndBlocksRedirectToPrivateNetwork() throws Exception {
         var loopback = InetAddress.getByName("127.0.0.1");
         HttpServer server = HttpServer.create(new InetSocketAddress(loopback, 0), 0);

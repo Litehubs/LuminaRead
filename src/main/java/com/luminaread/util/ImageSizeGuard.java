@@ -17,19 +17,23 @@ public final class ImageSizeGuard {
     private ImageSizeGuard() {}
 
     public static Result inspect(byte[] bytes) throws IOException {
+        return inspect(bytes, MAX_SIDE);
+    }
+
+    public static Result inspect(byte[] bytes, int maxHeight) throws IOException {
         if (bytes == null || bytes.length == 0) return Result.UNKNOWN;
         try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
-            return inspect(input);
+            return inspect(input, maxHeight);
         }
     }
 
     public static Result inspect(File file) throws IOException {
         try (ImageInputStream input = ImageIO.createImageInputStream(file)) {
-            return inspect(input);
+            return inspect(input, MAX_SIDE);
         }
     }
 
-    private static Result inspect(ImageInputStream input) throws IOException {
+    private static Result inspect(ImageInputStream input, int maxHeight) throws IOException {
         if (input == null) return Result.UNKNOWN;
         var readers = ImageIO.getImageReaders(input);
         if (!readers.hasNext()) return Result.UNKNOWN;
@@ -37,7 +41,7 @@ public final class ImageSizeGuard {
         try {
             reader.setInput(input, true, true);
             int width = reader.getWidth(0), height = reader.getHeight(0);
-            return width <= 0 || height <= 0 || width > MAX_SIDE || height > MAX_SIDE
+            return width <= 0 || height <= 0 || width > MAX_SIDE || height > maxHeight
                     || (long) width * height > MAX_PIXELS ? Result.TOO_LARGE : Result.ACCEPTABLE;
         } finally { reader.dispose(); }
     }

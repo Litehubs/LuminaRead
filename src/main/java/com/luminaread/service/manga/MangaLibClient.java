@@ -7,6 +7,7 @@ import com.luminaread.util.HttpText;
 import com.luminaread.util.Json;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +20,7 @@ public class MangaLibClient {
     private static final String MGL_API_PRIMARY = "https://api.cdnlibs.org/api";
     private static final String MGL_API_SECONDARY = "https://api.imglib.info/api";
     private static final String MGL_ORIGIN = "https://mangalib.me";
+    private static final String DEFAULT_DOWNLOAD_SERVER = "https://img3.cdnlibs.org";
     public static final String MGL_SOURCE = "MangaLib (RU)";
 
     private static final String BROWSER_UA =
@@ -27,13 +29,14 @@ public class MangaLibClient {
 
     private final List<String> knownImageServers = new CopyOnWriteArrayList<>(Arrays.asList(
             "https://img3.cdnrulib.link",
-            "https://img3.cdnlibs.org",
+            DEFAULT_DOWNLOAD_SERVER,
             "https://img4.cdnrulib.link",
             "https://img2.imglib.info",
             "https://img3.hentaicdn.org",
             "https://img2.hentaicdn.org"
     ));
     private final AtomicBoolean serversDiscovered = new AtomicBoolean(false);
+    private volatile String downloadServer = DEFAULT_DOWNLOAD_SERVER;
 
     public List<String> getKnownImageServers() {
         return Collections.unmodifiableList(new ArrayList<>(knownImageServers));
@@ -178,7 +181,7 @@ public class MangaLibClient {
             }
 
             if (!relPaths.isEmpty()) {
-                String primaryServer = knownImageServers.get(0);
+                String primaryServer = imageServer(complete);
                 for (String rel : relPaths) {
                     String clean = rel.replaceFirst("^//", "").replaceFirst("^/", "");
                     pages.add(primaryServer + "/" + clean);
@@ -222,39 +225,7 @@ public class MangaLibClient {
         Thread discovery = new Thread(() -> {
             try {
                 String json = httpGetWithFailover("/constants?fields[]=imageServers", true);
-                Object root = Json.parse(json);
-                if (root instanceof Map) {
-                    Object data = ((Map<?, ?>) root).get("data");
-                    if (data instanceof Map) {
-                        Object serversList = ((Map<?, ?>) data).get("imageServers");
-                        if (serversList instanceof List) {
-                            List<String> discovered = new ArrayList<>();
-                            for (Object o : (List<?>) serversList) {
-                                if (o instanceof Map) {
-                                    Map<?, ?> sm = (Map<?, ?>) o;
-                                    String u = str(sm.get("url"));
-                                    Object siteIds = sm.get("site_ids");
-                                    boolean matchesSite = false;
-                                    if (siteIds instanceof List) {
-                                        for (Object id : (List<?>) siteIds) {
-                                            if ("1".equals(str(id))) { matchesSite = true; break; }
-                                        }
-                                    }
-                                    if (matchesSite && !u.isEmpty() && !discovered.contains(u)) {
-                                        discovered.add(u);
-                                    }
-                                }
-                            }
-                            if (!discovered.isEmpty()) {
-                                for (int i = discovered.size() - 1; i >= 0; i--) {
-                                    String s = discovered.get(i);
-                                    knownImageServers.remove(s);
-                                    knownImageServers.add(0, s);
-                                }
-                            }
-                        }
-                    }
-                }
+                applyImageServers(Json.parse(json));
             } catch (Exception ex) {
                 java.util.logging.Logger.getLogger(MangaLibClient.class.getName())
                         .log(java.util.logging.Level.FINE, "Не удалось обнаружить дополнительный сервер изображений", ex);
@@ -262,6 +233,45 @@ public class MangaLibClient {
         }, "MangaLibServerDiscovery");
         discovery.setDaemon(true);
         discovery.start();
+    }
+
+    String imageServer(boolean download) {
+        return download ? downloadServer : knownImageServers.get(0);
+    }
+
+    void applyImageServers(Object root) {
+        if (!(root instanceof Map<?, ?> response) || !(response.get("data") instanceof Map<?, ?> data)
+                || !(data.get("imageServers") instanceof List<?> servers)) return;
+        var discovered = new LinkedHashSet<String>();
+        String download = null;
+        for (Object item : servers) {
+            if (!(item instanceof Map<?, ?> server) || !(server.get("site_ids") instanceof List<?> sites)
+                    || sites.stream().noneMatch(site -> "1".equals(str(site)))) continue;
+            String url = imageServerUrl(server.get("url"));
+            if (url == null) continue;
+            discovered.add(url);
+            if (download == null && "download".equals(server.get("id"))) download = url;
+        }
+        downloadServer = download == null ? DEFAULT_DOWNLOAD_SERVER : download;
+        var ordered = new ArrayList<>(discovered);
+        for (int index = ordered.size() - 1; index >= 0; index--) {
+            String url = ordered.get(index);
+            knownImageServers.remove(url);
+            knownImageServers.add(0, url);
+        }
+    }
+
+    private static String imageServerUrl(Object value) {
+        if (!(value instanceof String url)) return null;
+        try {
+            URI address = URI.create(url);
+            if ("https".equalsIgnoreCase(address.getScheme()) && address.getHost() != null
+                    && address.getRawUserInfo() == null && address.getRawQuery() == null
+                    && address.getRawFragment() == null) return url.replaceFirst("/+$", "");
+        } catch (IllegalArgumentException invalidUrl) {
+            // Ignore malformed items while retaining the other advertised servers.
+        }
+        return null;
     }
 
     private String httpGetWithFailover(String path, boolean siteScoped) throws IOException {

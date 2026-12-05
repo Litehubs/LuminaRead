@@ -1,10 +1,12 @@
 package com.luminaread.service;
 
+import com.luminaread.service.manga.MangaPageData;
 import com.luminaread.util.ImageSizeGuard;
 import org.junit.jupiter.api.Test;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.zip.CRC32;
 import static org.junit.jupiter.api.Assertions.*;
@@ -17,13 +19,28 @@ class ImageSizeGuardTest {
         assertEquals(ImageSizeGuard.Result.ACCEPTABLE, ImageSizeGuard.inspect(normal));
         assertEquals(2, new MediaCacheService().decodeBytes(normal).getWidth());
 
-        byte[] huge = normal.clone();
-        ByteBuffer.wrap(huge).putInt(16, 6000).putInt(20, 6000);
-        CRC32 crc = new CRC32(); crc.update(huge, 12, 17);
-        ByteBuffer.wrap(huge).putInt(29, (int) crc.getValue());
+        byte[] huge = withDimensions(normal, 6000, 6000);
         assertEquals(ImageSizeGuard.Result.TOO_LARGE, ImageSizeGuard.inspect(huge));
         assertNull(new MediaCacheService().decodeBytes(huge));
         assertNull(MediaCacheService.tryDecodeWithSips(huge));
+    }
+
+    @Test void decodesTallMangaStripsWithinTheExistingPixelBudget() throws Exception {
+        var source = new BufferedImage(8, 17_400, BufferedImage.TYPE_BYTE_GRAY);
+        byte[] strip = MangaPageData.encode(source);
+        assertEquals(ImageSizeGuard.Result.TOO_LARGE, ImageSizeGuard.inspect(strip));
+        assertEquals(17_400, MangaPageData.decode(strip).getHeight());
+        assertThrows(IOException.class, () -> MangaPageData.decode(withDimensions(strip, 1500, 17_400)));
+        assertThrows(IOException.class, () -> MangaPageData.decode(withDimensions(strip, 8, 32_769)));
+    }
+
+    private static byte[] withDimensions(byte[] png, int width, int height) {
+        byte[] resized = png.clone();
+        ByteBuffer.wrap(resized).putInt(16, width).putInt(20, height);
+        CRC32 crc = new CRC32();
+        crc.update(resized, 12, 17);
+        ByteBuffer.wrap(resized).putInt(29, (int) crc.getValue());
+        return resized;
     }
 
     @Test void cacheEvictsByTotalPixelsAndClearsAccounting() throws Exception {
