@@ -60,6 +60,12 @@ public class ThemePalette {
                 new Color(0xC5DAC9), new Color(0x1B3022), new Color(0x4A6B53),
                 new Color(0x15803D), false
         ));
+        register(new ThemePalette(
+                NeonCoast.THEME_ID, "Неоновый берег",
+                new Color(0x171326), new Color(0x282039), new Color(0x21192E),
+                new Color(0x483751), new Color(0xFFF1ED), new Color(0xCCBDD6),
+                new Color(0xFF9BC3), true
+        ));
     }
 
     private static void register(ThemePalette palette) {

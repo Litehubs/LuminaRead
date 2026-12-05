@@ -15,6 +15,7 @@ import javax.swing.JSlider;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.image.BufferedImage;
@@ -23,9 +24,35 @@ import java.util.stream.IntStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ThemeContrastTest {
+    @Test
+    void neonCoastBackdropIsReadableAndLeavesTheReadingSurfacePlain() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var theme = ThemePalette.byId(NeonCoast.THEME_ID);
+            assertEquals(NeonCoast.THEME_ID, theme.getId());
+            var backdrop = new WorkspaceBackdrop(new CardLayout());
+            backdrop.applyTheme(theme);
+            backdrop.setSize(560, 440);
+            var workspace = render(backdrop, theme.getBackground());
+            assertNotEquals(workspace.getRGB(0, 0), workspace.getRGB(559, 439));
+            for (int color : workspace.getRGB(0, 0, workspace.getWidth(), workspace.getHeight(), null, 0,
+                    workspace.getWidth())) {
+                var background = new Color(color);
+                readable(theme, theme.getTextPrimary(), background);
+                readable(theme, theme.getTextSecondary(), background);
+                readable(theme, theme.getAccentText(), background);
+            }
+
+            backdrop.showView(true, true);
+            var reader = render(backdrop, theme.getBackground());
+            assertTrue(IntStream.of(reader.getRGB(0, 0, reader.getWidth(), reader.getHeight(), null, 0,
+                    reader.getWidth())).allMatch(pixel -> pixel == theme.getBackground().getRGB()));
+        });
+    }
+
     @Test
     void textAndControlsStayReadableAcrossEveryPalette() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
@@ -128,6 +155,10 @@ class ThemeContrastTest {
 
     private static BufferedImage paint(JComponent control, Color background) {
         control.setSize(220, Math.max(control.getPreferredSize().height, 30));
+        return render(control, background);
+    }
+
+    private static BufferedImage render(JComponent control, Color background) {
         var image = new BufferedImage(control.getWidth(), control.getHeight(), BufferedImage.TYPE_INT_RGB);
         var graphics = image.createGraphics();
         try {

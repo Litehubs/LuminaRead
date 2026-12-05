@@ -30,6 +30,8 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 public class OnlineCatalogPanel extends JPanel {
+    private static final String SEARCH_PROMPT = "Введите название книги или имя автора.";
+
     private final LibraryStorageService storageService;
     private final OnlineCatalogService catalogService;
     private final Consumer<Book> onBookDownloadedAndOpen;
@@ -79,7 +81,7 @@ public class OnlineCatalogPanel extends JPanel {
         row1.setBorder(BorderFactory.createEmptyBorder(0, 22, 0, 22));
         row1.setOpaque(false);
 
-        searchQueryField = new JTextField("Достоевский", 16);
+        searchQueryField = new JTextField(16);
         searchQueryField.addActionListener(e -> executeCatalogSearch());
 
         sourceCombo = new JComboBox<>(new String[]{
@@ -149,7 +151,7 @@ public class OnlineCatalogPanel extends JPanel {
         footer.setOpaque(false);
         footer.setBorder(BorderFactory.createEmptyBorder(10, 22, 10, 22));
 
-        statusLabel = ModernUiFactory.plainTextLabel("Введите название книги или имя автора.");
+        statusLabel = ModernUiFactory.plainTextLabel(SEARCH_PROMPT);
         statusLabel.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
         searchProgressBar = progressBar("Ход поиска книг");
         footer.add(statusRow(statusLabel, searchProgressBar));
@@ -184,6 +186,14 @@ public class OnlineCatalogPanel extends JPanel {
 
     private void executeCatalogSearch() {
         String query = searchQueryField.getText().trim();
+        if (query.isBlank()) {
+            catalogGeneration++;
+            catalogRequests.cancel();
+            hideCatalogProgress();
+            renderBookCards(null);
+            statusLabel.setText(SEARCH_PROMPT);
+            return;
+        }
         String sourceCode = switch (sourceCombo.getSelectedIndex()) {
             case 1 -> "FLIBUSTA";
             case 2 -> "LIBRUSEC";

@@ -74,28 +74,38 @@ final class WorkspaceBackdrop extends JPanel {
         if (reading || getWidth() == 0 || getHeight() == 0) return;
         Graphics2D g = (Graphics2D) graphics.create();
         try {
-            g.setPaint(new GradientPaint(0, 0, theme.getBackground(), getWidth(), getHeight(), theme.getBackdrop()));
-            g.fillRect(0, 0, getWidth(), getHeight());
+            boolean coast = NeonCoast.matches(theme);
+            if (coast) {
+                NeonCoast.paintSky(g, theme, getWidth(), getHeight());
+            } else {
+                g.setPaint(new GradientPaint(0, 0, theme.getBackground(), getWidth(), getHeight(), theme.getBackdrop()));
+                g.fillRect(0, 0, getWidth(), getHeight());
+            }
             g.translate(getWidth() - PATTERN_SIZE, getHeight() - PATTERN_SIZE);
-            paintPattern(g);
+            paintPattern(g, coast);
         } finally {
             g.dispose();
         }
     }
 
-    private void paintPattern(Graphics2D g) {
+    private void paintPattern(Graphics2D g, boolean coast) {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setColor(ink(theme.backdropLineAlpha()));
-        g.setStroke(new BasicStroke(1f));
-        for (int ring = 0; ring < 6; ring++) {
-            int width = 196 + ring * 31;
-            int height = 130 + ring * 25;
-            g.draw(new Arc2D.Float(389 - width, 383 - height, width * 2, height * 2, 88, 103, Arc2D.OPEN));
+        if (coast) {
+            NeonCoast.paintReflections(g, PATTERN_SIZE);
+        } else {
+            g.setColor(ink(theme.backdropLineAlpha()));
+            g.setStroke(new BasicStroke(1f));
+            for (int ring = 0; ring < 6; ring++) {
+                int width = 196 + ring * 31;
+                int height = 130 + ring * 25;
+                g.draw(new Arc2D.Float(389 - width, 383 - height, width * 2, height * 2, 88, 103, Arc2D.OPEN));
+            }
         }
         if (timer.isRunning() && !isPaintingForPrint()) {
             double progress = Math.min(1, (System.nanoTime() - started) / (double) GLOW_NANOS);
             float x = 225 + 95 * (float) progress;
-            int strength = (int) (Math.sin(progress * Math.PI) * theme.backdropGlowAlpha());
+            int peak = coast ? theme.backdropGlowAlpha() / 2 : theme.backdropGlowAlpha();
+            int strength = (int) (Math.sin(progress * Math.PI) * peak);
             g.setPaint(new RadialGradientPaint(x, 270, 110, new float[]{0, 1},
                     new Color[]{ink(strength), ink(0)}));
             g.fillOval((int) x - 110, 160, 220, 220);
