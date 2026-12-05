@@ -84,7 +84,8 @@ public class RanobeService implements IRanobeService {
                   model != null ? model.number : "1",
                   model != null ? model.title : "",
                   model != null ? model.branchId : "",
-                  model != null ? model.teamName : "");
+                  model != null ? model.teamName : "",
+                  model != null && model.availableOffline);
         }
     }
 
@@ -168,6 +169,12 @@ public class RanobeService implements IRanobeService {
             return (RanobeChapterContent) content;
         }
         return content != null ? new RanobeChapterContent(content) : null;
+    }
+
+    @Override
+    public com.luminaread.model.ranobe.RanobeChapterContent fetchChapterTextForOffline(
+            com.luminaread.model.ranobe.RanobeChapter chapter, String slugUrl) throws Exception {
+        return ranobeLibClient.fetchChapterTextForOffline(chapter, slugUrl);
     }
 
     public RanobeChapterContent fetchChapterContent(RanobeChapter chapter, String slugUrl) throws Exception {

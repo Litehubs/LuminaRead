@@ -4,8 +4,10 @@ import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.catalog.CatalogPreferences;
+import com.luminaread.service.manga.MangaPageData;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +22,14 @@ public interface IMangaService {
     List<MangaChapter> fetchChapters(MangaItem manga);
 
     List<String> fetchPageUrls(MangaChapter chapter);
+
+    default List<String> fetchDownloadPageUrls(MangaChapter chapter) {
+        return fetchPageUrls(chapter);
+    }
+
+    default byte[] fetchDownloadPage(MangaChapter chapter, String url) throws IOException {
+        return MangaPageData.encode(loadImageCached(url));
+    }
 
     BufferedImage loadImageCached(String urlStr);
 

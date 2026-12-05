@@ -2,11 +2,18 @@ package com.luminaread.ui;
 
 import javax.swing.JEditorPane;
 import javax.swing.JScrollPane;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
+import javax.swing.text.MutableAttributeSet;
+import javax.swing.text.html.HTML;
+import javax.swing.text.html.HTMLDocument;
 import javax.swing.text.html.HTMLEditorKit;
 import javax.swing.text.html.StyleSheet;
 import java.awt.Color;
 import java.awt.Font;
+import java.io.IOException;
+import java.io.StringReader;
+import java.io.StringWriter;
 
 /** Renders a chapter into the reader with the selected typography and colors. */
 final class RanobeReaderRenderer {
@@ -66,6 +73,41 @@ final class RanobeReaderRenderer {
             ((DefaultCaret) textEditorPane.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
         }
         textEditorPane.setCaretPosition(0);
+    }
+
+    /** Uses the reader's formatting allowlist without retaining any illustration references. */
+    static String textOnlyHtml(String html) throws IOException, BadLocationException {
+        if (html.length() > 2_000_000) throw new IOException("Текст главы превышает допустимый размер.");
+        var kit = new ReaderHtmlKit();
+        var document = (HTMLDocument) kit.createDefaultDocument();
+        var reader = document.getReader(0);
+        kit.getParser().parse(new StringReader(ReaderHtmlKit.pageHtml(html)), new HTMLEditorKit.ParserCallback() {
+            @Override public void handleStartTag(HTML.Tag tag, MutableAttributeSet attributes, int offset) {
+                if (tag != HTML.Tag.IMG) reader.handleStartTag(tag, attributes, offset);
+            }
+
+            @Override public void handleEndTag(HTML.Tag tag, int offset) {
+                if (tag != HTML.Tag.IMG) reader.handleEndTag(tag, offset);
+            }
+
+            @Override public void handleSimpleTag(HTML.Tag tag, MutableAttributeSet attributes, int offset) {
+                if (tag != HTML.Tag.IMG) reader.handleSimpleTag(tag, attributes, offset);
+            }
+
+            @Override public void handleText(char[] text, int offset) {
+                reader.handleText(text, offset);
+            }
+        }, true);
+        reader.flush();
+        if (document.getText(0, document.getLength()).isBlank()) throw RanobeOfflineChapters.noText();
+        var output = new StringWriter();
+        kit.write(output, document, 0, document.getLength());
+        String safe = output.toString();
+        int body = safe.indexOf("<body");
+        int content = safe.indexOf('>', body);
+        int end = safe.lastIndexOf("</body>");
+        if (body < 0 || content < 0 || end <= content) throw new IOException("Некорректный текст главы.");
+        return safe.substring(content + 1, end).strip();
     }
 
     private static String toHex(Color color) {

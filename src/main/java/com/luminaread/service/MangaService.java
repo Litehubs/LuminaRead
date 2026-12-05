@@ -6,10 +6,12 @@ import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.manga.MangaDexClient;
 import com.luminaread.service.manga.MangaLibClient;
+import com.luminaread.service.manga.MangaPageData;
 import com.luminaread.service.manga.MangaStateRepository;
 import com.luminaread.service.manga.RemangaClient;
 
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -125,6 +127,23 @@ public class MangaService implements IMangaService {
             return remangaClient.fetchPageUrls(chapter);
         }
         return new ArrayList<>();
+    }
+
+    @Override
+    public List<String> fetchDownloadPageUrls(MangaChapter chapter) {
+        if (chapter == null) return List.of();
+        if ("MangaDex".equals(chapter.source)) return mangaDexClient.fetchDownloadPageUrls(chapter);
+        if (chapter.source.startsWith("MangaLib")) return mangaLibClient.fetchDownloadPageUrls(chapter);
+        if (chapter.source.startsWith("Remanga")) return remangaClient.fetchDownloadPageUrls(chapter);
+        return List.of();
+    }
+
+    @Override
+    public byte[] fetchDownloadPage(MangaChapter chapter, String url) throws IOException {
+        if (!(mediaCacheService instanceof MediaCacheService media)) {
+            return MangaPageData.encode(mediaCacheService.downloadAndDecode(url));
+        }
+        return media.downloadImageBytes(url, null);
     }
 
     @Override

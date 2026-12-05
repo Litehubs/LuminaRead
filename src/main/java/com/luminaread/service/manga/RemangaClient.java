@@ -141,32 +141,47 @@ public class RemangaClient {
     }
 
     public List<String> fetchPageUrls(MangaChapter chapter) {
+        return fetchPageUrls(chapter, false);
+    }
+
+    public List<String> fetchDownloadPageUrls(MangaChapter chapter) {
+        return fetchPageUrls(chapter, true);
+    }
+
+    private List<String> fetchPageUrls(MangaChapter chapter, boolean complete) {
         if (chapter == null) return List.of();
         try {
             String id = chapter.id.startsWith("remc:") ? chapter.id.substring(5) : chapter.id;
             Object root = Json.parse(httpGet(REM_API + "/titles/chapters/" + encodeSegment(id) + "/"));
-            if (!(root instanceof Map<?, ?> data) || !(data.get("pages") instanceof List<?> groups)) {
-                throw new IOException("Remanga не вернул страницы главы");
-            }
-            List<String> pages = new ArrayList<>();
-            for (Object group : groups) {
-                if (group instanceof List<?> list) {
-                    for (Object page : list) addPage(pages, page);
-                } else {
-                    addPage(pages, group);
-                }
-            }
-            return pages;
+            return parsePageUrls(root, complete);
         } catch (IOException | IllegalArgumentException ex) {
             throw new IllegalStateException("Не удалось загрузить страницы Remanga", ex);
         }
     }
 
-    private static void addPage(List<String> pages, Object page) {
-        if (page instanceof Map<?, ?> entry) {
-            String link = str(entry.get("link"));
-            if (!link.isEmpty()) pages.add(normalizeRemangaUrl(link));
+    static List<String> parsePageUrls(Object root, boolean complete) throws IOException {
+        if (!(root instanceof Map<?, ?> data) || !(data.get("pages") instanceof List<?> groups)) {
+            throw new IOException("Remanga не вернул страницы главы");
         }
+        if (complete && (Boolean.FALSE.equals(data.get("is_open")) || Boolean.TRUE.equals(data.get("is_paid")))) {
+            throw new IOException("Глава закрыта источником.");
+        }
+        List<String> pages = new ArrayList<>();
+        for (Object group : groups) {
+            if (group instanceof List<?> list && (!complete || !list.isEmpty())) {
+                for (Object page : list) addPage(pages, page, complete);
+            } else addPage(pages, group, complete);
+        }
+        return pages;
+    }
+
+    private static void addPage(List<String> pages, Object page, boolean complete) throws IOException {
+        Object value = page instanceof Map<?, ?> entry ? entry.get("link") : null;
+        if (complete && (!(value instanceof String link) || link.isBlank())) {
+            throw new IOException("Remanga вернул неполный список страниц главы");
+        }
+        String link = str(value);
+        if (!link.isEmpty()) pages.add(normalizeRemangaUrl(link));
     }
 
     public static String normalizeRemangaUrl(String link) {

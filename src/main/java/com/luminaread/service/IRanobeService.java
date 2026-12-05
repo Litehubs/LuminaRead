@@ -23,6 +23,10 @@ public interface IRanobeService {
 
     RanobeChapterContent fetchChapterContent(RanobeChapter chapter, String slugUrl) throws Exception;
 
+    default RanobeChapterContent fetchChapterTextForOffline(RanobeChapter chapter, String slugUrl) throws Exception {
+        return fetchChapterContent(chapter, slugUrl);
+    }
+
     CatalogPreferences preferences();
 
     void saveRanobeState(Map<String, ? extends RanobeItem> favorites,
