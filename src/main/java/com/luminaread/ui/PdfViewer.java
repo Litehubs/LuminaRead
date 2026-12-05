@@ -46,6 +46,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -86,6 +87,7 @@ final class PdfViewer extends JPanel {
     private final PdfPageNotes notes;
     private final PdfPageStrip strip;
     private final JPanel toolbar = new JPanel(new WrapLayout(FlowLayout.LEFT, 8, 4));
+    private final JPanel topControls = new JPanel(new BorderLayout());
     private final PdfThumbnails thumbnails;
     private final LatestSwingRequest<BufferedImage> pageRequest = new LatestSwingRequest<>();
     private final Timer pageTimer = new Timer(60, event -> loadPage());
@@ -95,6 +97,7 @@ final class PdfViewer extends JPanel {
     private int pageCount;
     private int page = -1;
     private boolean thumbnailsVisible;
+    private boolean zenMode;
     private BufferedImage image;
     private Box pendingMatch;
 
@@ -194,13 +197,12 @@ final class PdfViewer extends JPanel {
         toolbar.add(pageInputError);
         noteStatus.setVisible(false);
         toolbar.add(noteStatus);
-        JPanel top = new JPanel(new BorderLayout());
-        top.add(toolbar, BorderLayout.NORTH);
-        top.add(textTools, BorderLayout.SOUTH);
+        topControls.add(toolbar, BorderLayout.NORTH);
+        topControls.add(textTools, BorderLayout.SOUTH);
         textTools.setOpaque(true);
 
         pageTimer.setRepeats(false);
-        add(top, BorderLayout.NORTH);
+        add(topControls, BorderLayout.NORTH);
         add(thumbnails, BorderLayout.WEST);
         add(pageScroll, BorderLayout.CENTER);
         applyTheme(ThemePalette.byId(null));
@@ -380,10 +382,16 @@ final class PdfViewer extends JPanel {
 
     void setThumbnailsVisible(boolean visible) {
         thumbnailsVisible = visible;
-        thumbnails.setVisible(visible && source != null);
+        thumbnails.setVisible(visible && source != null && !zenMode);
         if (thumbnails.isVisible()) thumbnails.select(page);
         revalidate();
         repaint();
+    }
+
+    void setZenMode(boolean enabled) {
+        zenMode = enabled;
+        topControls.setVisible(!enabled);
+        setThumbnailsVisible(thumbnailsVisible);
     }
 
     void focusPage() {
@@ -396,6 +404,14 @@ final class PdfViewer extends JPanel {
 
     PdfTextTools.NoteSelection noteSelection() {
         return textTools.noteSelection();
+    }
+
+    void readSpeechText(Consumer<PdfTextTools.SpeechText> onReady) {
+        textTools.readSpeechText(onReady);
+    }
+
+    boolean cancelSpeechText() {
+        return textTools.cancelSpeechText();
     }
 
     void clearSelection() {

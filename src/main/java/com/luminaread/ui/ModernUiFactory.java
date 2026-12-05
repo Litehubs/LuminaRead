@@ -13,8 +13,10 @@ import javax.swing.JProgressBar;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JSlider;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.UIManager;
+import javax.swing.text.JTextComponent;
 import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Component;
@@ -190,15 +192,37 @@ public final class ModernUiFactory {
     public static void styleTextField(JTextField field, ThemePalette theme) {
         field.setFont(uiFont(Font.PLAIN, 13));
         field.setBackground(theme.getCardBackground());
-        field.setForeground(theme.getTextPrimary());
-        field.setCaretColor(theme.getTextPrimary());
-        field.setSelectionColor(theme.getAccent());
-        field.setSelectedTextColor(theme.getTextOnAccent());
-        field.setDisabledTextColor(theme.getTextSecondary());
+        styleTextColors(field, theme);
         field.setBorder(BorderFactory.createCompoundBorder(
                 FocusCue.border(theme.getControlBorder(), theme.getTextPrimary()),
                 BorderFactory.createEmptyBorder(5, 9, 5, 9)
         ));
+    }
+
+    static void styleTextColors(JTextComponent text, ThemePalette theme) {
+        text.setForeground(theme.getTextPrimary());
+        text.setCaretColor(theme.getTextPrimary());
+        text.setSelectionColor(theme.getAccent());
+        text.setSelectedTextColor(theme.getTextOnAccent());
+        text.setDisabledTextColor(theme.getTextSecondary());
+    }
+
+    static JScrollPane dialogText(String message, int rows, int columns, ThemePalette theme) {
+        var text = new JTextArea(message, rows, columns);
+        text.setFont(uiFont(Font.PLAIN, 13));
+        text.setBackground(theme.getCardBackground());
+        styleTextColors(text, theme);
+        text.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
+        text.setEditable(false);
+        text.setLineWrap(true);
+        text.setWrapStyleWord(true);
+        text.setCaretPosition(0);
+
+        var scroll = new JScrollPane(text);
+        scroll.getViewport().setBackground(theme.getCardBackground());
+        scroll.setBorder(FocusCue.border(theme.getControlBorder(), theme.getTextPrimary(), text));
+        styleScrollPane(scroll, theme);
+        return scroll;
     }
 
     public static ImageIcon getOrCreateBookCoverIcon(Book book, int width, int height) {

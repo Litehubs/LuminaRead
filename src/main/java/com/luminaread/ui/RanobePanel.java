@@ -1,12 +1,15 @@
 package com.luminaread.ui;
 
 import com.luminaread.model.Chapter;
+import com.luminaread.model.ReaderSettings;
 import com.luminaread.model.ranobe.RanobeChapter;
 import com.luminaread.model.ranobe.RanobeChapterContent;
 import com.luminaread.model.ranobe.RanobeItem;
 import com.luminaread.parser.PaginationEngine;
 import com.luminaread.service.IRanobeService;
+import com.luminaread.service.ITtsService;
 import com.luminaread.service.MediaCacheService;
+import com.luminaread.service.TtsService;
 import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
@@ -15,6 +18,7 @@ import com.luminaread.service.offline.ChapterStore.Entry;
 import com.luminaread.util.WrapLayout;
 import com.luminaread.service.ranobe.RanobeCoverLoader;
 import com.luminaread.util.LatestRequest;
+import com.luminaread.util.HtmlSanitizer;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -28,6 +32,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
 public class RanobePanel extends JPanel {
     private static final java.util.logging.Logger LOG = java.util.logging.Logger.getLogger(RanobePanel.class.getName());
@@ -54,6 +59,10 @@ public class RanobePanel extends JPanel {
     private final LatestRequest detailRequests = new LatestRequest();
     private final LatestSwingRequest<RanobeChapterContent> chapterRequest = new LatestSwingRequest<>();
     private final Consumer<Boolean> onToggleSidebar;
+    private final ITtsService speech;
+    private final IntSupplier speechRate;
+    private long speechVersion;
+    private boolean speaking;
 
     private final MotionCardPanel mainContainer = new MotionCardPanel("READER");
 
@@ -68,7 +77,7 @@ public class RanobePanel extends JPanel {
     private double lineHeight = 1.6;
     private int textBlockWidth = 840;
     private boolean justifyText = false;
-    private String themePresetId = "NIGHT_AMOLED";
+    private ThemePalette readerTheme = ThemePalette.byId("AMOLED_DARK");
     private double dimmerOpacity = 0.0;
     private int autoScrollSpeed = 40;
     private boolean isZenActive = false;
@@ -89,7 +98,7 @@ public class RanobePanel extends JPanel {
     private final JLabel detailTitle = ModernUiFactory.plainTextLabel("");
     private final JLabel detailBadges = new JLabel();
     private final JTextArea detailDesc = new JTextArea();
-    private final JLabel detailCover = new JLabel();
+    private final CoverLabel detailCover = new CoverLabel("");
     private final JButton favToggleBtn = new JButton("☆ В избранное ранобэ");
     private final DefaultListModel<RanobeChapter> chapterListModel = new DefaultListModel<>();
     private final JList<RanobeChapter> chapterJList = new JList<>(chapterListModel);
@@ -98,6 +107,7 @@ public class RanobePanel extends JPanel {
     private final JButton sortOrderBtn = new JButton("Порядок: 1 → N");
     private final RanobeChapterList chapters = new RanobeChapterList();
     private final JButton downloadButton = new JButton("Скачать текст главы");
+    private final JLabel downloadStatus = ModernUiFactory.plainTextLabel(" ");
     private boolean downloading;
     private List<Entry> offlineChapters = List.of();
     private int offlineScroll;
@@ -119,7 +129,8 @@ public class RanobePanel extends JPanel {
     private final JLabel pageCounterLabel = new JLabel("Стр. 1 / 1");
     private final JButton nextPageBtn = new JButton("▶");
     private final JButton autoScrollBtn = new JButton("▶ Автоскролл");
-    private final JButton textSettingsBtn = new JButton("⚙️ Текст");
+    private final JButton textSettingsBtn = new JButton("Настройки чтения");
+    private final JButton speechBtn = new JButton("Озвучить текст");
     private final JButton zenBtn = new JButton("⛶ Дзен");
     private final JLabel progressPctLabel = new JLabel("0%");
 
@@ -140,15 +151,31 @@ public class RanobePanel extends JPanel {
     }
 
     RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
+                ITtsService speech, IntSupplier speechRate) {
+        this(onToggleSidebar, ranobeService, initialSearch,
+                new RanobeCoverLoader(MediaCacheService.getInstance())::load,
+                ChapterStore.forProfile("ranobe"), speech, speechRate);
+    }
+
+    RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
                 java.util.function.Function<String, Image> coverLoader) {
         this(onToggleSidebar, ranobeService, initialSearch, coverLoader, ChapterStore.forProfile("ranobe"));
     }
 
     RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
                 java.util.function.Function<String, Image> coverLoader, ChapterStore chapterStore) {
+        this(onToggleSidebar, ranobeService, initialSearch, coverLoader, chapterStore,
+                new TtsService(), new ReaderSettings()::getTtsRateWpm);
+    }
+
+    RanobePanel(Consumer<Boolean> onToggleSidebar, IRanobeService ranobeService, boolean initialSearch,
+                java.util.function.Function<String, Image> coverLoader, ChapterStore chapterStore,
+                ITtsService speech, IntSupplier speechRate) {
         this.onToggleSidebar = onToggleSidebar;
         this.ranobeService = Objects.requireNonNull(ranobeService);
         this.coverLoader = Objects.requireNonNull(coverLoader);
+        this.speech = Objects.requireNonNull(speech);
+        this.speechRate = Objects.requireNonNull(speechRate);
         offline = new RanobeOfflineChapters(chapterStore, ranobeService);
         offlinePositionSave.setRepeats(false);
         setLayout(new BorderLayout());
@@ -193,6 +220,7 @@ public class RanobePanel extends JPanel {
     }
 
     void cancelViewTransition() {
+        stopSpeech();
         updates.cancel();
         saveOfflinePosition();
         cancelDownload();
@@ -233,7 +261,14 @@ public class RanobePanel extends JPanel {
         lineHeight = ReaderPreferenceValues.finiteDouble(readerPrefs, "lineHeight", lineHeight);
         textBlockWidth = ReaderPreferenceValues.integer(readerPrefs, "textBlockWidth", textBlockWidth, 500, 1600);
         justifyText = ReaderPreferenceValues.bool(readerPrefs, "justifyText", justifyText);
-        themePresetId = readerPrefs.getOrDefault("themePresetId", themePresetId);
+        String themeId = readerPrefs.getOrDefault("themePresetId", readerTheme.getId());
+        readerTheme = ThemePalette.PRESETS.getOrDefault(switch (themeId) {
+            case "NIGHT_AMOLED" -> "AMOLED_DARK";
+            case "NORD" -> "NORD_TWILIGHT";
+            case "SEPIA" -> "WARM_SEPIA";
+            case "MINT" -> "FOREST_SAGE";
+            default -> themeId;
+        }, readerTheme);
         dimmerOpacity = ReaderPreferenceValues.integer(readerPrefs, "dimmerPercent", (int) (dimmerOpacity * 100), 0, 70) / 100.0;
         autoScrollSpeed = ReaderPreferenceValues.integer(readerPrefs, "autoScrollSpeed", autoScrollSpeed, 10, 180);
     }
@@ -246,7 +281,7 @@ public class RanobePanel extends JPanel {
                 "lineHeight", String.valueOf(lineHeight),
                 "textBlockWidth", String.valueOf(textBlockWidth),
                 "justifyText", String.valueOf(justifyText),
-                "themePresetId", themePresetId,
+                "themePresetId", readerTheme.getId(),
                 "dimmerPercent", String.valueOf((int) Math.round(dimmerOpacity * 100)),
                 "autoScrollSpeed", String.valueOf(autoScrollSpeed)));
     }
@@ -291,7 +326,7 @@ public class RanobePanel extends JPanel {
         searchField.addActionListener(e -> startSearchFromField());
         searchButton.addActionListener(e -> startSearchFromField());
 
-        JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
+        JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton, ON_DEVICE);
         return new CatalogExploreView("Ранобэ и новеллы",
                 authBtn, filters, searchField, searchButton, updates, gridContainer, statusLabel);
     }
@@ -423,14 +458,7 @@ public class RanobePanel extends JPanel {
         detailsToolbar = new JPanel(new BorderLayout());
         detailsToolbar.setOpaque(false);
         JButton backBtn = new JButton("← Назад в каталог ранобэ");
-        backBtn.addActionListener(e -> {
-            detailRequests.invalidate();
-            cancelDownload();
-            loadToken.incrementAndGet();
-            if (categoryTabs.getSelectedIndex() == 0) openCatalog();
-            else onCategoryChanged();
-            mainContainer.showCard("EXPLORE", this::showSidebar);
-        });
+        backBtn.addActionListener(e -> returnFromDetails(categoryTabs.getSelectedIndex()));
 
         favToggleBtn.addActionListener(e -> {
             if (currentRanobe == null) return;
@@ -465,23 +493,35 @@ public class RanobePanel extends JPanel {
         filterLabel.setLabelFor(chapterSearchField);
         filter.add(filterLabel, BorderLayout.WEST);
         filter.add(chapterSearchField, BorderLayout.CENTER);
-        updateDownloadButton();
+        updateDownloadControls(" ");
         downloadButton.addActionListener(e -> {
             if (downloading) cancelDownload();
             else downloadSelectedChapter();
         });
-        chapterJList.addListSelectionListener(e -> updateDownloadButton());
-        filter.add(downloadButton, BorderLayout.EAST);
+        chapterJList.addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting() && !downloading) updateDownloadControls(" ");
+        });
 
         JPanel body = new JPanel(new BorderLayout(0, 12));
         body.setOpaque(false);
         body.add(infoCard, BorderLayout.NORTH);
-        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, filter, this::openChapterAtIndex);
+        chapterBrowser = new TitleChapterBrowser(chapterJList, chapterStatus, filter, this::openChapterAtIndex,
+                downloadButton, downloadStatus, () -> returnFromDetails(ON_DEVICE));
         body.add(chapterBrowser, BorderLayout.CENTER);
 
         panel.add(detailsToolbar, BorderLayout.NORTH);
         panel.add(body, BorderLayout.CENTER);
         return panel;
+    }
+
+    private void returnFromDetails(int category) {
+        detailRequests.invalidate();
+        cancelDownload();
+        loadToken.incrementAndGet();
+        if (category != categoryTabs.getSelectedIndex()) categoryTabs.setSelectedIndex(category);
+        else if (category == 0) openCatalog();
+        else onCategoryChanged();
+        mainContainer.showCard("EXPLORE", this::showSidebar);
     }
 
     List<ContinueReadingPanel.Entry> recentReading() {
@@ -542,6 +582,7 @@ public class RanobePanel extends JPanel {
         offlineChapters = List.of();
         offlineResume.cancel();
         updates.cancel();
+        cancelDownload();
         long version = resumeVersion;
         final long request = detailRequests.next();
         chapterRequest.cancel();
@@ -559,11 +600,11 @@ public class RanobePanel extends JPanel {
         detailDesc.setText(item.description);
         favToggleBtn.setText(favoriteRanobe.containsKey(item.id) ? "★ В избранном ранобэ" : "☆ В избранное ранобэ");
 
-        detailCover.setIcon(null);
-        detailCover.setText("Загрузка...");
+        detailCover.showPlaceholder("Загрузка...");
         chapterSearchField.setText("");
         chapters.clear();
         chapterListModel.clear();
+        updateDownloadControls(" ");
         chapterStatus.setText("Загрузка глав...");
         mainContainer.showCard("DETAILS");
 
@@ -578,8 +619,8 @@ public class RanobePanel extends JPanel {
             ImageIcon loadedIcon = icon;
             SwingUtilities.invokeLater(() -> {
                 if (!detailRequests.isCurrent(request)) return;
-                detailCover.setText(loadedIcon == null ? "Обложка недоступна" : "");
-                detailCover.setIcon(loadedIcon);
+                if (loadedIcon == null) detailCover.showPlaceholder("Обложка недоступна");
+                else detailCover.setCover(loadedIcon);
             });
         });
 
@@ -611,33 +652,33 @@ public class RanobePanel extends JPanel {
     private void downloadSelectedChapter() {
         RanobeChapter chapter = chapterJList.getSelectedValue();
         RanobeItem title = currentRanobe;
-        if (disposed || chapter == null || title == null || isReadingOffline()) return;
+        if (disposed || chapter == null || !chapter.availableOffline || title == null || isReadingOffline()) return;
         downloading = true;
-        updateDownloadButton();
-        chapterStatus.setText("Скачивание текста главы…");
+        updateDownloadControls("Скачивание текста главы…");
         downloadRequest.start(() -> offline.download(title, chapter), entry -> {
             downloading = false;
-            updateDownloadButton();
-            chapterStatus.setText("Текст главы скачан • " + DownloadedChapterCard.formatBytes(entry.bytes()));
+            updateDownloadControls("Текст главы скачан • " + DownloadedChapterCard.formatBytes(entry.bytes()));
         }, error -> {
             downloading = false;
-            updateDownloadButton();
             LOG.log(java.util.logging.Level.WARNING, "Ошибка скачивания главы ранобэ", error);
-            chapterStatus.setText("Не удалось скачать текст главы. Возможно, он ограничен источником.");
+            updateDownloadControls("Не удалось скачать текст главы. Возможно, он ограничен источником.");
         });
     }
 
-    private void updateDownloadButton() {
-        downloadButton.setText(downloading ? "Отменить скачивание" : "Скачать текст главы");
+    private void updateDownloadControls(String feedback) {
         RanobeChapter selected = chapterJList.getSelectedValue();
-        downloadButton.setEnabled(downloading || selected != null && selected.availableOffline && !isReadingOffline());
+        boolean restricted = selected != null && !selected.availableOffline;
+        String hint = restricted && !downloading ? "Источник не разрешает скачивать выбранную главу." : null;
+        downloadButton.setText(downloading ? "Отменить скачивание" : "Скачать текст главы");
+        downloadButton.setEnabled(!disposed && (downloading || selected != null && !restricted && !isReadingOffline()));
+        downloadButton.setToolTipText(hint);
+        downloadStatus.setText(hint != null && feedback.isBlank() ? hint : feedback);
     }
 
     private void cancelDownload() {
         if (!downloadRequest.cancel()) return;
         downloading = false;
-        updateDownloadButton();
-        chapterStatus.setText("Скачивание отменено.");
+        updateDownloadControls("Скачивание отменено.");
     }
 
     private void toggleChapterSortOrder() {
@@ -717,7 +758,7 @@ public class RanobePanel extends JPanel {
 
     private JPanel buildReaderView() {
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(getThemeBackground());
+        panel.setBackground(readerTheme.getBackground());
 
         readerToolbar = new JPanel(new BorderLayout(0, 7));
         readerToolbar.setBorder(new EmptyBorder(10, 0, 8, 0));
@@ -729,6 +770,7 @@ public class RanobePanel extends JPanel {
         backBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         backBtn.addActionListener(e -> {
             stopAutoScroll();
+            stopSpeech();
             chapterRequest.cancel();
             loadToken.incrementAndGet();
             saveOfflinePosition();
@@ -744,6 +786,9 @@ public class RanobePanel extends JPanel {
         textSettingsBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         textSettingsBtn.setToolTipText("Настройки шрифта, размера, полей и темы чтения");
         textSettingsBtn.addActionListener(e -> showTextSettingsDialog());
+        speechBtn.setEnabled(false);
+        speechBtn.setToolTipText("Озвучить выделение или текст главы");
+        speechBtn.addActionListener(e -> toggleSpeech());
 
         zenBtn.setFont(ModernUiFactory.uiFont(Font.BOLD, 12));
         zenBtn.setToolTipText("Дзен-режим: скрыть боковую панель приложения для чтения (F11)");
@@ -751,6 +796,7 @@ public class RanobePanel extends JPanel {
 
         controls.add(backBtn);
         controls.add(textSettingsBtn);
+        controls.add(speechBtn);
         controls.add(zenBtn);
 
         readerTitleLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
@@ -918,6 +964,8 @@ public class RanobePanel extends JPanel {
 
     private void openChapterAtIndex(int idx) {
         if (idx < 0 || idx >= chapters.visible().size()) return;
+        stopSpeech();
+        speechBtn.setEnabled(false);
         saveOfflinePosition();
         currentChapterIndex = idx;
         currentContent = null;
@@ -951,6 +999,7 @@ public class RanobePanel extends JPanel {
             return loaded;
         }, loaded -> {
             currentContent = loaded;
+            speechBtn.setEnabled(!loaded.plainTextContent.isBlank() || !loaded.rawHtmlContent.isBlank());
             if (requestedTitleId != null) {
                 historyRanobe.remove(requestedTitleId);
                 historyRanobe.put(requestedTitleId, requestedTitle);
@@ -1030,7 +1079,7 @@ public class RanobePanel extends JPanel {
         if (currentContent == null) return;
         restoringScroll = isReadingOffline() && readingMode == MODE_SCROLL;
 
-        Color bg = getThemeBackground();
+        Color bg = readerTheme.getBackground();
         readerScrollPane.getViewport().setBackground(bg);
         textEditorPane.setBackground(bg);
 
@@ -1077,52 +1126,65 @@ public class RanobePanel extends JPanel {
     }
 
     private void setEditorHtmlContent(String bodyInnerHtml) {
-        Color background = getThemeBackground();
-        Color text = getThemeText();
-        Color heading = UiColors.withContrast(new Color(129, 199, 132), text, 4.5, background);
-        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, bodyInnerHtml, background,
-                text, heading, fontFamily, fontSize, lineHeight, textBlockWidth, justifyText);
+        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, bodyInnerHtml,
+                readerTheme.getBackground(), readerTheme.getTextPrimary(), readerTheme.getAccentText(),
+                fontFamily, fontSize, lineHeight, textBlockWidth, justifyText);
+    }
+
+    private void toggleSpeech() {
+        if (speaking) {
+            stopSpeech();
+            return;
+        }
+        if (currentContent == null) return;
+        String text = textEditorPane.getSelectedText();
+        if (text == null || text.isBlank()) {
+            text = currentContent.plainTextContent;
+            if (text.isBlank()) text = HtmlSanitizer.htmlToPlainText(currentContent.rawHtmlContent);
+        }
+        if (text.isBlank()) {
+            JOptionPane.showMessageDialog(this, "В этой главе нет текста для озвучивания.");
+            return;
+        }
+        long version = ++speechVersion;
+        setSpeaking(true);
+        speech.speakText(text, speechRate.getAsInt(), 0, () -> SwingUtilities.invokeLater(() -> {
+            if (speechVersion == version) setSpeaking(false);
+        }));
+    }
+
+    private void stopSpeech() {
+        if (!speaking) return;
+        speechVersion++;
+        setSpeaking(false);
+        speech.stop();
+    }
+
+    private void setSpeaking(boolean active) {
+        speaking = active;
+        speechBtn.setText(active ? "Остановить озвучку" : "Озвучить текст");
     }
 
     private void showChapterStatus(String body) {
-        Color text = getThemeText();
-        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, body, getThemeBackground(), text, text,
+        Color text = readerTheme.getTextPrimary();
+        RanobeReaderRenderer.render(textEditorPane, readerScrollPane, body, readerTheme.getBackground(), text, text,
                 ModernUiFactory.uiFont(Font.PLAIN, 14).getFamily(), 14, 1.4, textBlockWidth, false);
         resetScrollPosition();
-    }
-
-    private Color getThemeBackground() {
-        switch (themePresetId) {
-            case "DAY_PAPER": return new Color(248, 246, 240);
-            case "SEPIA": return new Color(244, 236, 216);
-            case "NORD": return new Color(46, 52, 64);
-            case "MINT": return new Color(232, 245, 233);
-            default: return new Color(14, 15, 20);
-        }
-    }
-
-    private Color getThemeText() {
-        switch (themePresetId) {
-            case "DAY_PAPER": return new Color(38, 42, 53);
-            case "SEPIA": return new Color(62, 44, 28);
-            case "NORD": return new Color(236, 239, 244);
-            case "MINT": return new Color(27, 94, 32);
-            default: return new Color(225, 230, 240);
-        }
     }
 
     private void showTextSettingsDialog() {
         Window parent = SwingUtilities.getWindowAncestor(this);
         JDialog dialog = new JDialog(parent instanceof Frame ? (Frame) parent : null,
-                "⚙️ Настройки текста ранобэ", Dialog.ModalityType.APPLICATION_MODAL);
+                "Настройки текста ранобэ", Dialog.ModalityType.APPLICATION_MODAL);
         dialog.setLayout(new BorderLayout());
         dialog.setResizable(false);
-        var state = new RanobeSettingsView.State(readingMode, fontSize, fontFamily, textBlockWidth, autoScrollSpeed);
+        var state = new RanobeSettingsView.State(readingMode, fontSize, fontFamily, textBlockWidth, autoScrollSpeed,
+                readerTheme);
         var actions = new RanobeSettingsView.Actions(this::setReadingMode,
                 value -> { fontSize = value; renderChapterText(); savePreferences(); },
                 value -> { fontFamily = value; renderChapterText(); savePreferences(); },
                 value -> { textBlockWidth = value; renderChapterText(); savePreferences(); },
-                value -> { themePresetId = value; renderChapterText(); savePreferences(); },
+                value -> { readerTheme = value; renderChapterText(); savePreferences(); },
                 value -> { autoScrollSpeed = value; savePreferences(); });
         dialog.add(RanobeSettingsView.create(state, actions, dialog::dispose, currentTheme));
         dialog.pack();
@@ -1141,7 +1203,6 @@ public class RanobePanel extends JPanel {
         for (Component component : gridContainer.getComponents()) {
             if (component instanceof DownloadedChapterCard card) card.applyTheme(theme);
         }
-        ModernUiFactory.styleFlatButton(downloadButton, theme);
         infoCard.applyTheme(theme);
         chapterBrowser.applyTheme(theme);
         CatalogToolbar.apply(detailsToolbar, theme);

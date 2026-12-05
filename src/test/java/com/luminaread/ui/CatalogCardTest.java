@@ -11,8 +11,8 @@ class CatalogCardTest {
     @Test void catalogThemeChangesKeepCoversAndReadableControls() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var source = new JComboBox<>(new String[]{"Все источники", "MangaDex"});
-            var category = new JComboBox<>(new String[]{"Популярное", "История"});
-            var filters = CatalogExploreView.filters(category, source, new JButton("Очистить историю"));
+            var category = new JComboBox<>(new String[]{"Популярное", "История", "На устройстве"});
+            var filters = CatalogExploreView.filters(category, source, new JButton("Очистить историю"), 2);
             var results = new JPanel();
             AtomicBoolean opened = new AtomicBoolean();
             var icon = new ImageIcon(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB));
@@ -41,6 +41,14 @@ class CatalogCardTest {
                         new JList<>(), "MangaDex", 1, true, true);
                 assertReadable(selected.getForeground(), selected.getBackground());
             }
+            JButton onDevice = MangaDetailsRaceTest.Probe.findButton(filters, "На устройстве");
+            assertNotNull(onDevice);
+            onDevice.doClick(0);
+            assertEquals("На устройстве", category.getSelectedItem());
+            assertFalse(onDevice.isEnabled());
+            category.setSelectedIndex(0);
+            assertTrue(onDevice.isEnabled());
+
             JButton open = find(card, JButton.class);
             assertEquals("Открыть — Название", open.getAccessibleContext().getAccessibleName());
             open.doClick();

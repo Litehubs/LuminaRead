@@ -31,6 +31,13 @@ class FocusCueTest {
 
             FocusCue.setKeyboard(window, true);
             assertTrue(FocusCue.visible(button));
+            button.setEnabled(false);
+            assertFalse(FocusCue.visible(button));
+            button.setEnabled(true);
+            button.setVisible(false);
+            assertFalse(FocusCue.visible(button));
+            button.setVisible(true);
+            assertTrue(FocusCue.visible(button));
         });
     }
 

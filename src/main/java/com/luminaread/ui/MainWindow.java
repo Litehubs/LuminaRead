@@ -153,7 +153,7 @@ public class MainWindow extends JFrame {
             sidebarPanel.setVisible(sidebarVisible);
             sidebarPanel.revalidate();
             sidebarPanel.repaint();
-        }, new RanobeService(), false);
+        }, new RanobeService(), false, ttsService, () -> storageService.getSettings().getTtsRateWpm());
 
         continuePanel = new ContinueReadingPanel(id -> openSavedPosition(id, null),
                 id -> resumeChapter(VIEW_MANGA, mangaPanel.resumeReading(id)),
@@ -182,7 +182,6 @@ public class MainWindow extends JFrame {
         addWindowListener(new WindowAdapter() {
             @Override public void windowOpened(WindowEvent event) {
                 hover.attach();
-                hover.refreshSoon();
             }
 
             @Override
@@ -229,10 +228,7 @@ public class MainWindow extends JFrame {
         addWindowFocusListener(new WindowAdapter() {
             @Override public void windowGainedFocus(WindowEvent event) {
                 focusCurrentView();
-                hover.refreshSoon();
             }
-
-            @Override public void windowLostFocus(WindowEvent event) { hover.clear(); }
         });
 
         applyGlobalTheme(currentTheme);
@@ -255,6 +251,7 @@ public class MainWindow extends JFrame {
     private void updateAnimations() {
         boolean enabled = !storageService.getSettings().isReduceMotion()
                 && !Boolean.getBoolean("luminaread.reduceMotion");
+        getRootPane().putClientProperty(MotionSurface.class, enabled);
         workspace.setAnimationsEnabled(enabled);
         contentCardsPanel.setAnimationsEnabled(enabled);
         sidebarPanel.setAnimationsEnabled(enabled);

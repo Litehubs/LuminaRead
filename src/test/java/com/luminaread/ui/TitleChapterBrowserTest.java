@@ -19,7 +19,8 @@ class TitleChapterBrowserTest {
             JList<String> list = new JList<>(new String[]{"Глава 1", "Глава 2"});
             list.setSelectedIndex(1);
             List<Integer> opened = new ArrayList<>();
-            var browser = new TitleChapterBrowser(list, new JLabel("Глав: 2"), null, opened::add);
+            var browser = new TitleChapterBrowser(list, new JLabel("Глав: 2"), null, opened::add,
+                    new JButton("Скачать"), new JLabel(), () -> {});
             JRootPane root = new JRootPane();
             root.setContentPane(browser);
             assertEquals("Главы", list.getAccessibleContext().getAccessibleName());
@@ -51,7 +52,8 @@ class TitleChapterBrowserTest {
             JList<String> list = new JList<>(new String[]{"Первая", "Вторая"});
             list.setSize(200, 200);
             List<Integer> opened = new ArrayList<>();
-            new TitleChapterBrowser(list, new JLabel(), null, opened::add);
+            new TitleChapterBrowser(list, new JLabel(), null, opened::add,
+                    new JButton("Скачать"), new JLabel(), () -> {});
 
             doubleClick(list, 150, MouseEvent.BUTTON1);
             doubleClick(list, 48, MouseEvent.BUTTON3);

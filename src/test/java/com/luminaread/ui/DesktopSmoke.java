@@ -6,6 +6,7 @@ import com.luminaread.model.ReaderSettings;
 import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.ranobe.RanobeItemFactory;
+import com.luminaread.service.ITtsService;
 import com.luminaread.service.LibraryBackup;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.service.MangaService;
@@ -33,6 +34,7 @@ import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
+import javax.swing.JPopupMenu;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.JTextArea;
@@ -112,14 +114,17 @@ public final class DesktopSmoke {
         Path second = book(profile, "two.txt");
         Path third = book(profile, "three.txt");
         MainWindow[] windows = new MainWindow[1];
+        var voice = new SpeechProbe();
         try {
             onEdt(() -> {
-                windows[0] = new MainWindow(storage, new OnlineCatalogService(), new TtsService(), text -> "");
+                windows[0] = new MainWindow(storage, new OnlineCatalogService(), voice, text -> "");
                 windows[0].setSize(1040, 720);
                 windows[0].setVisible(true);
                 verifyShelfThemes(windows[0]);
                 verifySettingsThemes(windows[0]);
+                verifyWorkspaceThemes(windows[0]);
             });
+            verifyMotionSetting(windows[0]);
             if (java.util.Arrays.asList(args).contains("--check-focus")) {
                 onEdt(() -> {
                     windows[0].toFront();
@@ -173,13 +178,17 @@ public final class DesktopSmoke {
                 var reader = find(windows[0], ReaderPanel.class);
                 return reader.isShowing() && find(reader, JEditorPane.class).getText().contains("Smoke paragraph");
             }, "reader open");
-            verifyTypographyPopup(windows[0], ThemePalette.byId("AMOLED_DARK"));
-            verifyTypographyPopup(windows[0], ThemePalette.byId("EINK_MATTE"));
+            verifySpeech(find(windows[0], ReaderPanel.class), voice, "Smoke paragraph");
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                verifyTypographyPopup(windows[0], theme);
+            }
             onEdt(() -> {
                 for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                     windows[0].applyGlobalTheme(theme);
                     windows[0].validate();
-                    require(find(windows[0], ReaderPanel.class).isShowing(), "Theme hid the reader");
+                    var reader = find(windows[0], ReaderPanel.class);
+                    require(reader.isShowing(), "Theme hid the reader");
+                    verifyReadableText(reader, theme.getBackground(), theme);
                 }
                 pressReaderKey(find(windows[0], ReaderPanel.class), KeyEvent.VK_RIGHT);
             });
@@ -230,7 +239,8 @@ public final class DesktopSmoke {
             verifyCollectionsAndNotes(windows[0], storage, book);
             verifyFavoriteUpdates(windows[0]);
             verifyOfflineChapters(windows[0], profile, OfflineRun.OPEN, false);
-            String textPdfId = verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"));
+            String textPdfId = verifyTextPdf(windows[0], storage, profile, List.of(args).contains("--check-clipboard"),
+                    voice);
             String ocrId = List.of(args).contains("--check-ocr") ? verifyOcrPdf(windows[0], storage, profile) : null;
             String pdfId = verifyPdfViewer(windows[0], storage, profile);
             onEdt(() -> windows[0].dispatchEvent(new WindowEvent(windows[0], WindowEvent.WINDOW_CLOSING)));
@@ -257,7 +267,7 @@ public final class DesktopSmoke {
     }
 
     private static String verifyTextPdf(MainWindow window, LibraryStorageService storage, Path profile,
-                                        boolean checkClipboard) throws Exception {
+                                        boolean checkClipboard, SpeechProbe voice) throws Exception {
         Path pdf = profile.resolve("Selectable text.pdf");
         String marker = "Selectable PDF text";
         try (var document = new PDDocument()) {
@@ -293,6 +303,8 @@ public final class DesktopSmoke {
         await(editor::isShowing, "return to PDF text");
         onEdt(() -> button(reader, "Страницы PDF").doClick());
         await(() -> pdfPageShows(reader, "2 / 2", Color.WHITE), "keep the physical page after switching modes");
+        verifyPdfZen(reader);
+        verifySpeech(reader, voice, PDF_QUOTE);
         verifyPhysicalPdfText(reader, marker, checkClipboard);
 
         Book book = storage.getAllBooks().stream().filter(entry -> entry.getTitle().equals("Selectable text"))
@@ -674,6 +686,10 @@ public final class DesktopSmoke {
         var page = find(viewer, JLabel.class, "Страница PDF");
         int[] fittedWidth = new int[1];
         onEdt(() -> {
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                window.applyGlobalTheme(theme);
+                verifyReadableText(viewer, theme.getBackground(), theme);
+            }
             fittedWidth[0] = page.getIcon().getIconWidth();
             selectItem(find(viewer, JComboBox.class, "Масштаб PDF"), "200%");
         });
@@ -901,7 +917,8 @@ public final class DesktopSmoke {
             window.applyGlobalTheme(theme);
             window.validate();
             require(label.getForeground().equals(theme.getTextPrimary()), "Unstyled shelf label in " + theme);
-            require(UiColors.contrast(label.getForeground(), theme.getBackdrop()) >= 4.5,
+            require(label.getParent() instanceof JComponent surface && surface.isOpaque()
+                            && UiColors.contrast(label.getForeground(), surface.getBackground()) >= 4.5,
                     "Shelf label is hard to read in " + theme);
             require(UiColors.contrast(field.getForeground(), field.getBackground()) >= 4.5,
                     "Shelf search is hard to read in " + theme);
@@ -910,6 +927,12 @@ public final class DesktopSmoke {
                 require(combo != null && combo.getWidth() > 0, "Missing " + name);
                 require(UiColors.contrast(combo.getForeground(), combo.getBackground()) >= 4.5,
                         name + " is hard to read in " + theme);
+                combo.showPopup();
+                try {
+                    verifyVisiblePopupContrast(combo, theme);
+                } finally {
+                    combo.hidePopup();
+                }
             }
         }
         window.applyGlobalTheme(original);
@@ -943,10 +966,88 @@ public final class DesktopSmoke {
         window.applyGlobalTheme(ThemePalette.byId(null));
     }
 
+    private static void verifyWorkspaceThemes(MainWindow window) {
+        var sections = Map.of("CONTINUE", ContinueReadingPanel.class, "CATALOG", OnlineCatalogPanel.class,
+                "STATS", StatsAndNotesPanel.class, "SETTINGS", SettingsPanel.class, "LIBRARY", LibraryPanel.class);
+        for (var section : sections.entrySet()) {
+            window.switchView(section.getKey());
+            var panel = find(window, section.getValue());
+            require(panel.isShowing(), "Workspace section did not open: " + section.getKey());
+            for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                window.applyGlobalTheme(theme);
+                window.validate();
+                verifyReadableText(panel, theme.getStrongestBackdrop(), theme);
+            }
+        }
+        window.switchView("LIBRARY");
+        window.applyGlobalTheme(ThemePalette.byId(null));
+    }
+
+    private static void verifyReadableText(Container root, Color background, ThemePalette theme) {
+        if (!root.isVisible()) return;
+        if (root instanceof JComponent component && (component.isOpaque() || component instanceof BookCard)) {
+            background = component.getBackground();
+        }
+        if (root instanceof JLabel label && label.isEnabled() && label.getText() != null
+                && !label.getText().isBlank()) {
+            require(UiColors.contrast(label.getForeground(), background) >= 4.5,
+                    "Hard to read in " + theme + ": " + label.getText());
+        } else if (root instanceof JTextField field && field.isEnabled()) {
+            require(UiColors.contrast(field.getForeground(), background) >= 4.5,
+                    "Hard to read input in " + theme + ": " + field.getAccessibleContext().getAccessibleName());
+        }
+        for (Component child : root.getComponents()) {
+            if (child instanceof Container container) verifyReadableText(container, background, theme);
+        }
+    }
+
+    private static void verifyMotionSetting(MainWindow window) throws Exception {
+        onEdt(() -> {
+            window.switchView("SETTINGS");
+            window.validate();
+            var settings = find(window, SettingsPanel.class);
+            var toggle = find(settings, JCheckBox.class, "Отключить анимации");
+            var scroll = find(settings, JScrollPane.class);
+            require(toggle != null && !toggle.isSelected(), "Missing default motion setting");
+            toggle.doClick(0);
+            require(!MotionSurface.animationsEnabled(scroll), "Settings did not disable workspace effects");
+            require(!MotionSurface.animationsEnabled(find(find(window, ReaderPanel.class), MotionSurface.class)),
+                    "Reader effects stayed enabled");
+            require(!MotionSurface.animationsEnabled(find(window, MangaPanel.class).getComponent(0)),
+                    "Manga effects stayed enabled");
+            require(!MotionSurface.animationsEnabled(find(window, RanobePanel.class).getComponent(0)),
+                    "Ranobe effects stayed enabled");
+            verifyDialogMotion(window, false);
+            SmoothScrollUtil.resetScroll(scroll, 0);
+            SmoothScrollUtil.smoothScrollBy(scroll, 60);
+            require(scroll.getVerticalScrollBar().getValue() == 60, "Reduced motion queued an animated scroll");
+        });
+        await(() -> new LibraryStorageService().getSettings().isReduceMotion(), "save reduced motion");
+        onEdt(() -> {
+            var settings = find(window, SettingsPanel.class);
+            find(settings, JCheckBox.class, "Отключить анимации").doClick(0);
+            require(MotionSurface.animationsEnabled(settings) != Boolean.getBoolean("luminaread.reduceMotion"),
+                    "Workspace motion did not follow the preference");
+            verifyDialogMotion(window, MotionSurface.animationsEnabled(settings));
+            window.switchView("LIBRARY");
+        });
+    }
+
+    private static void verifyDialogMotion(MainWindow window, boolean enabled) {
+        var dialog = new JDialog(window);
+        try {
+            var button = new JButton();
+            dialog.add(button);
+            require(MotionSurface.animationsEnabled(button) == enabled, "Dialog ignored motion preference");
+        } finally {
+            dialog.dispose();
+        }
+    }
+
     private static void verifyTypographyPopup(MainWindow window, ThemePalette theme) throws Exception {
         onEdt(() -> window.applyGlobalTheme(theme));
         String title = "Настройки чтения и оформления";
-        SwingUtilities.invokeLater(() -> button(find(window, ReaderPanel.class), "Aa Вид и Тема").doClick(0));
+        SwingUtilities.invokeLater(() -> button(find(window, ReaderPanel.class), "Настройки чтения").doClick(0));
         await(() -> dialog(title) != null, "open reader typography");
         onEdt(() -> {
             var settings = dialog(title);
@@ -955,20 +1056,59 @@ public final class DesktopSmoke {
             var combo = (JComboBox<?>) label.getLabelFor();
             combo.showPopup();
             require(combo.isPopupVisible(), "Reading mode popup did not open");
-            verifyScrollModeContrast(combo, theme);
+            require("Вертикальная прокрутка".equals(combo.getItemAt(1)), "Missing the scrolling reading mode");
+            verifyVisiblePopupContrast(combo, theme);
             combo.hidePopup();
             settings.dispose();
         });
         await(() -> dialog(title) == null, "close reader typography");
     }
 
-    private static <T> void verifyScrollModeContrast(JComboBox<T> combo, ThemePalette theme) {
-        T scroll = combo.getItemAt(1);
-        require("Вертикальная прокрутка".equals(scroll), "Missing the scrolling reading mode");
-        for (boolean selected : new boolean[]{false, true}) {
-            var row = combo.getRenderer().getListCellRendererComponent(new JList<T>(), scroll, 1, selected, true);
-            require(UiColors.contrast(row.getForeground(), row.getBackground()) >= 4.5,
-                    "Scrolling reading mode is hard to read in " + theme);
+    private static void verifyPdfZen(ReaderPanel reader) throws Exception {
+        onEdt(() -> {
+            var zen = button(reader, "Дзен (F11)");
+            var exit = button(reader, "Выйти из дзена");
+            var find = button(reader, "Найти в PDF");
+            var settings = button(reader, "Настройки чтения");
+            require(zen.isShowing() && find.isShowing() && settings.isShowing(), "PDF controls are hidden");
+            zen.doClick(0);
+            require(exit.isShowing() && !find.isShowing(), "PDF Zen lost its exit or kept toolbars");
+            exit.doClick(0);
+            require(!exit.isShowing() && zen.isShowing() && find.isShowing(), "Click did not leave PDF Zen");
+            zen.doClick(0);
+            pressReaderKey(reader, KeyEvent.VK_ESCAPE);
+            require(!exit.isShowing() && find.isShowing(), "Escape did not leave PDF Zen");
+        });
+    }
+
+    private static void verifySpeech(ReaderPanel reader, SpeechProbe voice, String expected) throws Exception {
+        SwingUtilities.invokeLater(() -> button(reader, "Озвучить текст").doClick(0));
+        await(() -> dialog("Озвучивание") != null, "open the speech timer");
+        onEdt(() -> button(dialog("Озвучивание"), "Без таймера сна").doClick(0));
+        await(voice::isSpeaking, "start speech");
+        onEdt(() -> {
+            require(voice.text.contains(expected), "Speech did not use the visible document");
+            button(reader, "Остановить озвучку").doClick(0);
+            require(!voice.isSpeaking(), "Speech kept playing after Stop");
+        });
+    }
+
+    private static <T> void verifyVisiblePopupContrast(JComboBox<T> combo, ThemePalette theme) {
+        require(combo.isPopupVisible(), "Combo popup did not open in " + theme);
+        var popup = (JPopupMenu) combo.getAccessibleContext().getAccessibleChild(0);
+        var scroll = (JScrollPane) popup.getComponent(0);
+        @SuppressWarnings("unchecked")
+        var list = (JList<T>) scroll.getViewport().getView();
+        require(list.isShowing(), "Popup list is hidden in " + theme);
+        require(theme.getCardBackground().equals(scroll.getViewport().getBackground()),
+                "Popup viewport kept the platform color in " + theme);
+        for (int index = 0; index < combo.getItemCount(); index++) {
+            T item = combo.getItemAt(index);
+            for (boolean selected : new boolean[]{false, true}) {
+                var row = list.getCellRenderer().getListCellRendererComponent(list, item, index, selected, true);
+                require(UiColors.contrast(row.getForeground(), row.getBackground()) >= 4.5,
+                        item + " is hard to read in the popup for " + theme);
+            }
         }
     }
 
@@ -1097,6 +1237,10 @@ public final class DesktopSmoke {
                 catalog[0].setSize(950, 580);
                 catalog[0].setLocationRelativeTo(owner);
                 catalog[0].setVisible(true);
+                for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                    manga[0].applyTheme(theme);
+                    verifyReadableText(find(manga[0], CatalogExploreView.class), theme.getBackdrop(), theme);
+                }
                 verifyAndSelectFavorites(manga[0]);
                 find(find(manga[0], FavoriteUpdates.class), JComboBox.class).setSelectedIndex(1);
                 button(manga[0], "Проверить обновления").doClick();
@@ -1106,6 +1250,10 @@ public final class DesktopSmoke {
             onEdt(() -> {
                 catalog[0].setContentPane(ranobe[0]);
                 catalog[0].validate();
+                for (ThemePalette theme : ThemePalette.PRESETS.values()) {
+                    ranobe[0].applyTheme(theme);
+                    verifyReadableText(find(ranobe[0], CatalogExploreView.class), theme.getBackdrop(), theme);
+                }
                 verifyAndSelectFavorites(ranobe[0]);
                 button(ranobe[0], "Проверить обновления").doClick();
             });
@@ -1176,6 +1324,7 @@ public final class DesktopSmoke {
         JDialog[] window = new JDialog[1];
         MangaPanel[] manga = new MangaPanel[1];
         RanobePanel[] ranobe = new RanobePanel[1];
+        var voice = new SpeechProbe();
         try {
             onEdt(() -> {
                 manga[0] = new MangaPanel(null, mangaSource, false, new ChapterStore(mangaRoot));
@@ -1183,7 +1332,7 @@ public final class DesktopSmoke {
                 ranobe[0] = new RanobePanel(null, ranobeSource, false, url -> {
                     networkCalls.incrementAndGet();
                     throw new AssertionError("Offline novel artwork accessed the network");
-                }, new ChapterStore(ranobeRoot));
+                }, new ChapterStore(ranobeRoot), voice, () -> 190);
                 ranobe[0].setAnimationsEnabled(false);
                 window[0] = new JDialog(owner);
                 window[0].setContentPane(manga[0]);
@@ -1191,13 +1340,14 @@ public final class DesktopSmoke {
                 window[0].setLocationRelativeTo(owner);
                 window[0].setVisible(true);
                 if (run == OfflineRun.RESUME) require(manga[0].resumeReading(mangaId), "resume manga");
-                else find(manga[0], JComboBox.class).setSelectedItem("На устройстве");
+                else button(find(manga[0], CatalogExploreView.class), "На устройстве").doClick(0);
             });
             if (run != OfflineRun.RESUME) openDownloaded(manga[0], "manga");
             await(() -> {
                 var page = find(manga[0], MangaPageView.class);
                 return page != null && page.isShowing() && !find(page, JLabel.class).isVisible();
             }, "decode downloaded manga page");
+            onEdt(() -> require(button(manga[0], "Озвучить текст") == null, "Manga should not offer speech"));
             if (scroll) checkMangaScroll(manga[0], run == OfflineRun.RESUME);
             else {
                 if (run == OfflineRun.SAVE) turnOfflinePage(manga[0]);
@@ -1208,7 +1358,7 @@ public final class DesktopSmoke {
                 window[0].setContentPane(ranobe[0]);
                 window[0].validate();
                 if (run == OfflineRun.RESUME) require(ranobe[0].resumeReading(novelId), "resume novel");
-                else find(ranobe[0], JComboBox.class).setSelectedItem("На устройстве");
+                else button(find(ranobe[0], CatalogExploreView.class), "На устройстве").doClick(0);
             });
             if (run != OfflineRun.RESUME) openDownloaded(ranobe[0], "novel");
             await(() -> {
@@ -1216,6 +1366,7 @@ public final class DesktopSmoke {
                 String text = run == OfflineRun.RESUME && !scroll ? "Other text from the same novel" : marker;
                 return reader != null && reader.isShowing() && reader.getText().contains(text);
             }, "read downloaded novel text");
+            if (run == OfflineRun.OPEN) verifyNovelSettingsAndSpeech(ranobe[0], voice, marker);
             if (scroll) checkNovelScroll(ranobe[0], run == OfflineRun.RESUME);
             else {
                 if (run == OfflineRun.SAVE) turnOfflinePage(ranobe[0]);
@@ -1233,6 +1384,41 @@ public final class DesktopSmoke {
                 if (window[0] != null) window[0].dispose();
             });
         }
+    }
+
+    private static void verifyNovelSettingsAndSpeech(RanobePanel reader, SpeechProbe voice, String marker)
+            throws Exception {
+        SwingUtilities.invokeLater(() -> button(reader, "Настройки чтения").doClick(0));
+        await(() -> dialog("Настройки текста ранобэ") != null, "open novel reading settings");
+        onEdt(() -> {
+            var settings = dialog("Настройки текста ранобэ");
+            var label = find(settings, JLabel.class, "Тема чтения");
+            require(label != null && label.getLabelFor() instanceof JComboBox<?>, "Missing novel reading palettes");
+            var choices = (JComboBox<?>) label.getLabelFor();
+            var text = find(reader, JEditorPane.class);
+            int original = choices.getSelectedIndex();
+            require(choices.getItemCount() == ThemePalette.PRESETS.size(), "Missing a novel reading palette");
+            for (int index = 0; index < choices.getItemCount(); index++) {
+                choices.setSelectedIndex(index);
+                var theme = (ThemePalette) choices.getSelectedItem();
+                require(text.getBackground().equals(theme.getBackground()), "Novel ignored the reading theme");
+            }
+            choices.setSelectedIndex(original);
+            settings.dispose();
+        });
+        onEdt(() -> {
+            var start = button(reader, "Озвучить текст");
+            require(start != null && start.isShowing() && start.isEnabled(), "Downloaded novel should offer speech");
+            start.doClick(0);
+            require(voice.isSpeaking() && voice.text.contains(marker) && voice.rate == 190,
+                    "Novel speech did not use downloaded text and the configured rate");
+            start.doClick(0);
+            require(!voice.isSpeaking(), "Novel speech did not stop");
+            start.doClick(0);
+            require(voice.isSpeaking(), "Novel speech did not restart");
+            button(reader, "← К главам").doClick(0);
+            require(!voice.isSpeaking(), "Novel speech continued after leaving the reader");
+        });
     }
 
     private static void openDownloaded(Container panel, String type) throws Exception {
@@ -1534,6 +1720,27 @@ public final class DesktopSmoke {
 
     private static void require(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
+    }
+
+    private static final class SpeechProbe implements ITtsService {
+        String text;
+        int rate;
+        private Runnable finished;
+
+        @Override public void speakText(String text, int rate, int minutes, Runnable onStop) {
+            stop();
+            this.text = text;
+            this.rate = rate;
+            finished = onStop;
+        }
+
+        @Override public boolean isSpeaking() { return finished != null; }
+
+        @Override public void stop() {
+            var callback = finished;
+            finished = null;
+            if (callback != null) callback.run();
+        }
     }
 
     private static final class PausableLibrary extends LibraryStorageService {

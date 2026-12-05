@@ -4,6 +4,7 @@ import com.luminaread.model.Book;
 import com.luminaread.model.BookCollection;
 import com.luminaread.service.LibraryStorageService;
 
+import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JCheckBox;
 import javax.swing.JOptionPane;
@@ -11,6 +12,7 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.util.LinkedHashMap;
@@ -86,6 +88,8 @@ final class CollectionDialogs {
             list.add(check);
         }
         var scroll = new JScrollPane(list);
+        scroll.getViewport().setBackground(palette.getSurface());
+        scroll.setBorder(BorderFactory.createLineBorder(palette.getControlBorder()));
         ModernUiFactory.styleScrollPane(scroll, palette);
         scroll.setPreferredSize(new Dimension(340, Math.min(250, list.getPreferredSize().height + 14)));
         if (JOptionPane.showConfirmDialog(owner, scroll, "Коллекции книги", JOptionPane.OK_CANCEL_OPTION)
@@ -97,11 +101,16 @@ final class CollectionDialogs {
     }
 
     private String name(String title, String previous) {
+        var palette = theme.get();
         var field = new JTextField(previous, 24);
-        ModernUiFactory.styleTextField(field, theme.get());
+        ModernUiFactory.styleTextField(field, palette);
         field.getAccessibleContext().setAccessibleName("Название коллекции");
+        var panel = new JPanel(new BorderLayout());
+        panel.setBackground(palette.getSurface());
+        panel.setBorder(BorderFactory.createEmptyBorder(5, 6, 5, 6));
+        panel.add(field);
         SwingUtilities.invokeLater(field::requestFocusInWindow);
-        return JOptionPane.showConfirmDialog(owner, field, title, JOptionPane.OK_CANCEL_OPTION)
+        return JOptionPane.showConfirmDialog(owner, panel, title, JOptionPane.OK_CANCEL_OPTION)
                 == JOptionPane.OK_OPTION ? field.getText() : null;
     }
 

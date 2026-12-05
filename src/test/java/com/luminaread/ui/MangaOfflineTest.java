@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import javax.swing.JButton;
-import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
@@ -57,10 +56,7 @@ class MangaOfflineTest {
             assertEquals(3, service.downloaded.get());
             service.online.set(false);
 
-            SwingUtilities.invokeAndWait(() -> {
-                click(panel, "← Назад в каталог манги");
-                showOnDevice(panel);
-            });
+            SwingUtilities.invokeAndWait(() -> click(panel, "На устройстве"));
             await(() -> labelContaining(panel, "Глав на устройстве: 1 ·") != null && button(panel, "Читать") != null);
             SwingUtilities.invokeAndWait(() -> click(panel, "Читать"));
             await(() -> loadedPage(panel, 1));
@@ -123,7 +119,7 @@ class MangaOfflineTest {
         source.online.set(false);
         var panel = onEdt(() -> newPanel(source, files));
         try {
-            SwingUtilities.invokeAndWait(() -> showOnDevice(panel));
+            SwingUtilities.invokeAndWait(() -> click(panel, "На устройстве"));
             await(() -> button(panel, "Читать") != null);
             SwingUtilities.invokeAndWait(() -> {
                 click(panel, "Читать");
@@ -242,17 +238,6 @@ class MangaOfflineTest {
     private static boolean loadedPage(MangaPanel panel, int index) {
         var page = find(panel, MangaPageView.class, ignored -> true);
         return label(panel, "Стр. " + index + " / 3") != null && page != null && !page.getComponent(0).isVisible();
-    }
-
-    private static void showOnDevice(MangaPanel panel) {
-        var combo = find(panel, JComboBox.class, candidate -> {
-            for (int i = 0; i < candidate.getItemCount(); i++) {
-                if ("На устройстве".equals(candidate.getItemAt(i))) return true;
-            }
-            return false;
-        });
-        assertNotNull(combo);
-        combo.setSelectedItem("На устройстве");
     }
 
     private static void click(Container panel, String text) {

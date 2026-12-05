@@ -15,6 +15,8 @@ import java.util.TimerTask;
  * Delegates platform-specific synthesis process creation to {@link TtsEngine} strategies.
  */
 public class TtsService implements ITtsService {
+    private static final int SPEECH_CHUNK_LENGTH = 6000;
+
     private final TtsEngine engine;
     private Process activeProcess;
     private volatile boolean speaking = false;
@@ -100,9 +102,7 @@ public class TtsService implements ITtsService {
                 onStopCallback = onStop;
                 speaking = true;
                 long generation = playbackGeneration;
-                String cleanText = text.replaceAll("[\\r\\n]+", " ").trim();
-                String spokenText = cleanText.substring(0, Math.min(6000, cleanText.length()));
-                Thread worker = new Thread(() -> play(spokenText, rateWpm, generation), "LuminaRead-TTS");
+                Thread worker = new Thread(() -> play(text, rateWpm, generation), "LuminaRead-TTS");
                 worker.setDaemon(true);
                 worker.start();
                 if (sleepMinutes > 0) {
@@ -118,14 +118,22 @@ public class TtsService implements ITtsService {
 
     private void play(String text, int rateWpm, long generation) {
         try {
-            ProcessBuilder builder = createProcessBuilder(text, rateWpm);
-            Process process;
-            synchronized (this) {
-                if (!speaking || generation != playbackGeneration) return;
-                process = builder.start();
-                activeProcess = process;
+            String message = text.replace('\0', ' ').replaceAll("[\\r\\n]+", " ").strip();
+            int start = 0;
+            while (start < message.length()) {
+                int end = chunkEnd(message, start);
+                String chunk = message.substring(start, end).strip();
+                start = end;
+                if (chunk.isEmpty()) continue;
+                ProcessBuilder builder = createProcessBuilder(chunk, rateWpm);
+                Process process;
+                synchronized (this) {
+                    if (!speaking || generation != playbackGeneration) return;
+                    process = builder.start();
+                    activeProcess = process;
+                }
+                if (process.waitFor() != 0) return;
             }
-            process.waitFor();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         } catch (Exception ex) {
@@ -134,6 +142,16 @@ public class TtsService implements ITtsService {
         } finally {
             stopGeneration(generation);
         }
+    }
+
+    private static int chunkEnd(String text, int start) {
+        int limit = Math.min(text.length(), start + SPEECH_CHUNK_LENGTH);
+        if (limit == text.length()) return limit;
+        if (Character.isLowSurrogate(text.charAt(limit))) limit--;
+        for (int index = limit; index > start + SPEECH_CHUNK_LENGTH / 2; index--) {
+            if (Character.isWhitespace(text.charAt(index - 1))) return index;
+        }
+        return limit;
     }
 
     private void stopGeneration(long generation) {

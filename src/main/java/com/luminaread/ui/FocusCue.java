@@ -23,12 +23,26 @@ final class FocusCue {
     private FocusCue() {}
 
     static boolean visible(JComponent component) {
-        return component.isFocusOwner() && !component.isPaintingForPrint() && usesKeyboard(component);
+        return component.isFocusOwner() && interactive(component) && usesKeyboard(component);
+    }
+
+    static boolean interactive(JComponent component) {
+        if (component.isPaintingForPrint() || !component.isEnabled() || !component.isVisible()) return false;
+        Window window = SwingUtilities.getWindowAncestor(component);
+        return window == null || component.isShowing() && window.isFocused() && window.isEnabled();
     }
 
     static boolean usesKeyboard(JComponent component) {
-        JRootPane root = SwingUtilities.getRootPane(component);
+        JRootPane root = keyboardRoot(component);
         return root == null || root.getClientProperty(FocusCue.class) != Boolean.FALSE;
+    }
+
+    private static JRootPane keyboardRoot(JComponent component) {
+        JRootPane root = SwingUtilities.getRootPane(component);
+        for (Window owner = SwingUtilities.getWindowAncestor(component); owner != null; owner = owner.getOwner()) {
+            if (owner instanceof RootPaneContainer container) root = container.getRootPane();
+        }
+        return root;
     }
 
     static Border border(Color edge, Color focus) {
@@ -84,7 +98,7 @@ final class FocusCue {
     }
 
     private static void input(Window owner, Window window, boolean keyboard) {
-        if (!(window instanceof RootPaneContainer root)) return;
+        if (!(owner instanceof RootPaneContainer root)) return;
         for (Window current = window; current != null; current = current.getOwner()) {
             if (current == owner) {
                 setKeyboard(root.getRootPane(), keyboard);
@@ -97,10 +111,9 @@ final class FocusCue {
         if (usesKeyboard(root) == keyboard) return;
         root.putClientProperty(FocusCue.class, keyboard);
         Component focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        if (focus != null && SwingUtilities.isDescendingFrom(focus, root)) {
-            focus.repaint();
-            if (focus instanceof JComponent component
-                    && component.getClientProperty(OUTLINE_HOST) instanceof JComponent host) host.repaint();
+        if (focus instanceof JComponent component && keyboardRoot(component) == root) {
+            component.repaint();
+            if (component.getClientProperty(OUTLINE_HOST) instanceof JComponent host) host.repaint();
         }
     }
 }

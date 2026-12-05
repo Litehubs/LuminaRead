@@ -85,7 +85,7 @@ final class WorkspaceBackdrop extends JPanel {
 
     private void paintPattern(Graphics2D g) {
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setColor(ink(theme.isDark() ? 32 : 22));
+        g.setColor(ink(theme.backdropLineAlpha()));
         g.setStroke(new BasicStroke(1f));
         for (int ring = 0; ring < 6; ring++) {
             int width = 196 + ring * 31;
@@ -95,7 +95,7 @@ final class WorkspaceBackdrop extends JPanel {
         if (timer.isRunning() && !isPaintingForPrint()) {
             double progress = Math.min(1, (System.nanoTime() - started) / (double) GLOW_NANOS);
             float x = 225 + 95 * (float) progress;
-            int strength = (int) (Math.sin(progress * Math.PI) * (theme.isDark() ? 26 : 20));
+            int strength = (int) (Math.sin(progress * Math.PI) * theme.backdropGlowAlpha());
             g.setPaint(new RadialGradientPaint(x, 270, 110, new float[]{0, 1},
                     new Color[]{ink(strength), ink(0)}));
             g.fillOval((int) x - 110, 160, 220, 220);

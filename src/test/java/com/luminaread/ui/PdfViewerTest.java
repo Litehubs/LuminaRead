@@ -1,9 +1,14 @@
 package com.luminaread.ui;
 
+import com.luminaread.parser.PdfTextLayer;
 import com.luminaread.service.PdfOcrCache;
+import com.luminaread.service.PdfSource;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,6 +30,7 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -54,6 +60,57 @@ class PdfViewerTest {
                 viewer.close();
             }
         });
+    }
+
+    @Test
+    void speechReadsTheCurrentPdfPageFromEmbeddedTextOrOcrCache(@TempDir Path temp) throws Exception {
+        Path file = temp.resolve("mixed.pdf");
+        try (var document = new PDDocument()) {
+            var textPage = new PDPage();
+            document.addPage(textPage);
+            document.addPage(new PDPage());
+            document.addPage(new PDPage());
+            try (var stream = new PDPageContentStream(document, textPage)) {
+                stream.beginText();
+                stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 14);
+                stream.newLineAtOffset(30, 700);
+                stream.showText("First page text");
+                stream.endText();
+            }
+            document.save(file.toFile());
+        }
+        var cache = new PdfOcrCache(temp.resolve("ocr"));
+        cache.open(PdfSource.open(file).fingerprint(), 3)
+                .save(1, new PdfTextLayer.Page("Recognized second page", List.of()));
+
+        var canceled = new CompletableFuture<PdfTextTools.SpeechText>();
+        var embedded = new CompletableFuture<PdfTextTools.SpeechText>();
+        var cached = new CompletableFuture<PdfTextTools.SpeechText>();
+        var blank = new CompletableFuture<PdfTextTools.SpeechText>();
+        PdfViewer[] viewer = new PdfViewer[1];
+        SwingUtilities.invokeAndWait(() -> {
+            viewer[0] = new PdfViewer(page -> {}, cache);
+            viewer[0].open(file, 3, 0);
+            viewer[0].readSpeechText(canceled::complete);
+            assertTrue(viewer[0].cancelSpeechText());
+            viewer[0].readSpeechText(embedded::complete);
+        });
+        try {
+            assertEquals("First page text", embedded.get(10, TimeUnit.SECONDS).text().strip());
+            assertFalse(canceled.isDone());
+            SwingUtilities.invokeAndWait(() -> {
+                viewer[0].showPage(1);
+                viewer[0].readSpeechText(cached::complete);
+                viewer[0].showPage(2);
+                viewer[0].readSpeechText(blank::complete);
+            });
+            assertEquals("Recognized second page", cached.get(10, TimeUnit.SECONDS).text());
+            var noText = blank.get(10, TimeUnit.SECONDS);
+            assertTrue(noText.text().isEmpty());
+            assertTrue(noText.status().contains("запустите распознавание"));
+        } finally {
+            SwingUtilities.invokeAndWait(viewer[0]::close);
+        }
     }
 
     @Test

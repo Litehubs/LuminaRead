@@ -35,6 +35,10 @@ class BookCard extends JPanel implements HoverTracker.Target {
         hover.setHovered(hovered);
     }
 
+    @Override public void clearHover() {
+        hover.clear();
+    }
+
     void setArrival(float strength) {
         arrival = strength;
         if (isShowing()) repaint();

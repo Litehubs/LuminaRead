@@ -32,6 +32,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
@@ -62,6 +63,7 @@ final class PdfTextTools extends JPanel {
     private Range selection;
     private List<Box> selectedBoxes = List.of();
     private List<Box> matchBoxes = List.of();
+    private SpeechRequest speechRequest;
 
     PdfTextTools(IntSupplier currentPage, BiConsumer<Integer, Box> reveal, Runnable repaintPages, Runnable focusPage,
                  PdfOcrCache cache) {
@@ -89,6 +91,7 @@ final class PdfTextTools extends JPanel {
     }
 
     void close() {
+        cancelSpeechText();
         document.close();
         clearSelection();
         clearFind();
@@ -106,6 +109,43 @@ final class PdfTextTools extends JPanel {
         String identity = document.fingerprint();
         if (identity == null) throw new IllegalArgumentException("Не удалось проверить версию PDF для заметки.");
         return new NoteSelection(text, PdfPageNotes.anchor(page, identity, selectedPage, selection));
+    }
+
+    void readSpeechText(Consumer<SpeechText> onReady) {
+        if (selection != null && dragStart != null) {
+            String selected = PdfTextSelection.text(document.page(dragStart.page()), selection).strip();
+            if (!selected.isEmpty()) {
+                onReady.accept(new SpeechText(selected, true, ""));
+                return;
+            }
+        }
+        speechRequest = new SpeechRequest(currentPage.getAsInt(), onReady);
+        document.load();
+        finishSpeechText();
+    }
+
+    boolean cancelSpeechText() {
+        boolean pending = speechRequest != null;
+        speechRequest = null;
+        return pending;
+    }
+
+    private void finishSpeechText() {
+        if (speechRequest == null || document.loading()) return;
+        SpeechRequest request = speechRequest;
+        speechRequest = null;
+        Page page = document.page(request.page());
+        if (page != null && !document.restricted() && !page.text().isBlank()) {
+            request.onReady().accept(new SpeechText(page.text(), false, ""));
+            return;
+        }
+        String status = document.status();
+        if (status.isEmpty()) {
+            status = document.canRecognize()
+                    ? "На странице нет распознанного текста. В меню «Найти в PDF» запустите распознавание скана."
+                    : "На этой странице PDF нет текста для озвучивания.";
+        }
+        request.onReady().accept(new SpeechText("", false, status));
     }
 
     void clearSelection() {
@@ -248,6 +288,7 @@ final class PdfTextTools extends JPanel {
             search(requestedStep);
         }
         updateStatus();
+        finishSpeechText();
     }
 
     private void search(int direction) {
@@ -364,6 +405,10 @@ final class PdfTextTools extends JPanel {
     }
 
     record NoteSelection(String text, PdfNoteAnchor anchor) {}
+
+    record SpeechText(String text, boolean selection, String status) {}
+
+    private record SpeechRequest(int page, Consumer<SpeechText> onReady) {}
 
     private record Match(int page, Range range) {}
 }

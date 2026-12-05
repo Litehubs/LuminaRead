@@ -8,9 +8,10 @@ import java.util.function.IntConsumer;
 
 /** Builds the reader settings independently of the panel that owns the state. */
 final class RanobeSettingsView {
-    record State(int readingMode, int fontSize, String fontFamily, int textBlockWidth, int autoScrollSpeed) {}
+    record State(int readingMode, int fontSize, String fontFamily, int textBlockWidth, int autoScrollSpeed,
+                 ThemePalette readerTheme) {}
     record Actions(IntConsumer mode, IntConsumer fontSize, Consumer<String> fontFamily, IntConsumer width,
-                   Consumer<String> theme, IntConsumer speed) {}
+                   Consumer<ThemePalette> theme, IntConsumer speed) {}
     private RanobeSettingsView() {}
 
     static JPanel create(State state, Actions actions, Runnable close, ThemePalette theme) {
@@ -75,17 +76,17 @@ final class RanobeSettingsView {
             actions.width().accept(value);
         });
 
-        JLabel themeLbl = new JLabel("Цветовая тема:");
+        JLabel themeLbl = new JLabel("Тема чтения");
         themeLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
         themeLbl.setForeground(theme.getTextPrimary());
 
-        JPanel themeBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        themeBar.setOpaque(false);
-        addThemeButton(themeBar, actions.theme(), theme, "⬛ AMOLED", "NIGHT_AMOLED");
-        addThemeButton(themeBar, actions.theme(), theme, "■ Nord", "NORD");
-        addThemeButton(themeBar, actions.theme(), theme, "■ Сепия", "SEPIA");
-        addThemeButton(themeBar, actions.theme(), theme, "◻ Бумага", "DAY_PAPER");
-        addThemeButton(themeBar, actions.theme(), theme, "🍃 Мята", "MINT");
+        var themes = new JComboBox<>(ThemePalette.PRESETS.values().toArray(ThemePalette[]::new));
+        themes.setSelectedItem(state.readerTheme());
+        themeLbl.setLabelFor(themes);
+        ModernUiFactory.styleComboBox(themes, theme);
+        themes.setMaximumSize(themes.getPreferredSize());
+        themes.setAlignmentX(Component.LEFT_ALIGNMENT);
+        themes.addActionListener(e -> actions.theme().accept(themes.getItemAt(themes.getSelectedIndex())));
 
         JLabel speedLbl = new JLabel("Скорость автопрокрутки: " + state.autoScrollSpeed() + " px/с");
         speedLbl.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
@@ -117,7 +118,7 @@ final class RanobeSettingsView {
         content.add(widthSlider);
         content.add(Box.createVerticalStrut(10));
         content.add(themeLbl);
-        content.add(themeBar);
+        content.add(themes);
         content.add(Box.createVerticalStrut(10));
         content.add(speedLbl);
         content.add(speedSlider);
@@ -125,11 +126,5 @@ final class RanobeSettingsView {
         content.add(closeBtn);
 
         return content;
-    }
-
-    private static void addThemeButton(JPanel bar, Consumer<String> choose, ThemePalette theme, String name, String presetId) {
-        JButton button = ModernUiFactory.createFlatButton(name, theme);
-        button.addActionListener(e -> choose.accept(presetId));
-        bar.add(button);
     }
 }

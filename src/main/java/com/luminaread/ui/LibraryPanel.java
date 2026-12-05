@@ -47,6 +47,7 @@ public class LibraryPanel extends JPanel {
     private final Map<String, JButton> shelfFilters = new LinkedHashMap<>();
     private final JTextField searchField;
     private final JLabel searchLabel = new JLabel("Поиск:");
+    private final JPanel rightSearch = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
     private final JComboBox<String> sortCombo;
     private final JButton addFileBtn = new JButton("Открыть файл");
     private final JButton importFolderBtn = new JButton("Импорт папки");
@@ -99,9 +100,7 @@ public class LibraryPanel extends JPanel {
         leftActions.add(importFolderBtn);
         leftActions.add(onlineBtn);
 
-        JPanel rightSearch = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
-        rightSearch.setOpaque(false);
-
+        rightSearch.setOpaque(true);
         searchField = new JTextField(15);
         searchField.setToolTipText("Поиск по названию, автору, серии или формату");
         searchField.getDocument().addDocumentListener(new DocumentListener() {
@@ -452,21 +451,9 @@ public class LibraryPanel extends JPanel {
                 desc
         );
         Object[] options = {"Коллекции…", "Закрыть"};
-        var details = new javax.swing.JTextArea(message, 12, 54);
-        details.setBackground(currentTheme.getCardBackground());
-        details.setForeground(currentTheme.getTextPrimary());
-        details.setCaretColor(currentTheme.getTextPrimary());
-        details.setSelectionColor(currentTheme.getAccent());
-        details.setSelectedTextColor(currentTheme.getTextOnAccent());
-        details.setBorder(FocusCue.border(currentTheme.getControlBorder(), currentTheme.getTextPrimary()));
+        var scroll = ModernUiFactory.dialogText(message, 12, 54, currentTheme);
+        var details = scroll.getViewport().getView();
         details.getAccessibleContext().setAccessibleName("Информация о книге «" + book.getTitle() + "»");
-        details.setFont(ModernUiFactory.uiFont(Font.PLAIN, 13));
-        details.setEditable(false);
-        details.setLineWrap(true);
-        details.setWrapStyleWord(true);
-        details.setCaretPosition(0);
-        var scroll = new JScrollPane(details);
-        ModernUiFactory.styleScrollPane(scroll, currentTheme);
         int choice = JOptionPane.showOptionDialog(this, scroll, "Информация о книге",
                 JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[1]);
         if (choice == 0) collections.editMembership(book);
@@ -486,6 +473,7 @@ public class LibraryPanel extends JPanel {
 
     public void applyTheme(ThemePalette theme) {
         this.currentTheme = theme;
+        rightSearch.setBackground(theme.getSurface());
         searchLabel.setForeground(theme.getTextPrimary());
         pageLabel.setForeground(theme.getTextPrimary());
         ModernUiFactory.styleTextField(searchField, theme);

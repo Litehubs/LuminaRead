@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JRadioButton;
 import javax.swing.JSplitPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -152,6 +153,12 @@ class LibraryAuditTest {
             for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                 panel.applyTheme(theme);
                 panel.refresh(List.of(), List.of(), List.of());
+                for (String type : List.of("Все", "Книги", "Манга", "Ранобэ")) {
+                    var filter = continuationFilter(panel, type);
+                    assertTrue(filter.isFocusable());
+                    assertEquals(type, filter.getAccessibleContext().getAccessibleName());
+                    assertTrue(UiColors.contrast(filter.getForeground(), theme.getBackdrop()) >= 4.5, theme.getId());
+                }
                 assertLabelContrast(panel, theme);
                 click(panel, "Открыть библиотеку");
                 assertEquals("library", opened.getAndSet(null));
@@ -183,6 +190,7 @@ class LibraryAuditTest {
             oldest.setProgressPercent(25);
 
             panel.refresh(books, List.of(), List.of());
+            continuationFilter(panel, "Книги").doClick(0);
             assertEquals(List.of("Книга 8", "Книга 7", "Книга 6", "Книга 5", "Книга 4", "Книга 3"),
                     continuationTitles(panel));
 
@@ -204,6 +212,73 @@ class LibraryAuditTest {
             continuationAction(panel, "Книга 1").doClick(0);
             assertEquals(oldest.getId(), opened.get());
         });
+    }
+
+    @Test void continuationFiltersKeepIndependentPagesAndStayAvailableWithEmptyResults() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var openedManga = new AtomicReference<String>();
+            var panel = new ContinueReadingPanel(id -> fail("Wrong book action"), openedManga::set,
+                    id -> fail("Wrong ranobe action"), () -> fail("Wrong library action"));
+            var books = IntStream.rangeClosed(1, 7).mapToObj(index -> {
+                var book = new Book("Книга " + index, "Автор", "sample.pdf", "PDF");
+                book.setLastOpenedTimestamp(index);
+                return book;
+            }).toList();
+            var manga = IntStream.rangeClosed(1, 7)
+                    .mapToObj(index -> new ContinueReadingPanel.Entry("manga-" + index, "Серия " + index, "Гл. 9"))
+                    .toList();
+            var allFilter = continuationFilter(panel, "Все");
+            var booksFilter = continuationFilter(panel, "Книги");
+            var mangaFilter = continuationFilter(panel, "Манга");
+            var ranobeFilter = continuationFilter(panel, "Ранобэ");
+            panel.refresh(books, manga, List.of());
+
+            assertTrue(allFilter.isSelected());
+            assertEquals(6, continuationTitles(panel).size());
+            continuationAction(panel, "Серия 1");
+
+            booksFilter.doClick(0);
+            assertFalse(allFilter.isSelected());
+            assertEquals(6, readingActions(panel));
+            click(panel, "Далее");
+            assertEquals(List.of("Книга 1"), continuationTitles(panel));
+
+            mangaFilter.doClick(0);
+            assertTrue(continuationTitles(panel).isEmpty());
+            assertEquals(6, readingActions(panel));
+            click(panel, "Далее");
+            assertEquals(1, readingActions(panel));
+            continuationAction(panel, "Серия 7").doClick(0);
+            assertEquals("manga-7", openedManga.get());
+
+            ranobeFilter.doClick(0);
+            assertEquals(0, readingActions(panel));
+            assertTrue(children(panel).filter(JLabel.class::isInstance).map(JLabel.class::cast)
+                    .anyMatch(label -> "В этом разделе пока нет сохранённых позиций".equals(label.getText())));
+            assertSame(allFilter, continuationFilter(panel, "Все"));
+            panel.refresh(books, manga, List.of());
+            panel.focusBook(books.get(0).getId());
+            assertTrue(ranobeFilter.isSelected());
+
+            allFilter.doClick(0);
+            assertEquals(List.of("Книга 1"), continuationTitles(panel));
+            assertEquals(2, readingActions(panel));
+            continuationAction(panel, "Серия 7");
+
+            panel.refresh(books.subList(1, books.size()), manga.subList(0, 6), List.of());
+            assertEquals(6, continuationTitles(panel).size());
+            assertEquals(12, readingActions(panel));
+        });
+    }
+
+    private static JRadioButton continuationFilter(ContinueReadingPanel panel, String text) {
+        return children(panel).filter(JRadioButton.class::isInstance).map(JRadioButton.class::cast)
+                .filter(filter -> text.equals(filter.getText())).findFirst().orElseThrow();
+    }
+
+    private static long readingActions(ContinueReadingPanel panel) {
+        return children(panel).filter(JButton.class::isInstance).map(JButton.class::cast)
+                .filter(button -> "Продолжить".equals(button.getText())).count();
     }
 
     private static JButton continuationAction(ContinueReadingPanel panel, String title) {

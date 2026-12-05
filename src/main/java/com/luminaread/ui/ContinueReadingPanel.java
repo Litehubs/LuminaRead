@@ -5,9 +5,11 @@ import com.luminaread.model.Book;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import java.awt.BorderLayout;
 import java.awt.Component;
@@ -16,6 +18,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.Rectangle;
+import java.awt.event.ItemEvent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -26,6 +29,8 @@ final class ContinueReadingPanel extends JPanel {
 
     record Entry(String id, String title, String detail) {}
 
+    private final JPanel header = new JPanel();
+    private final JRadioButton allFilter = new JRadioButton("Все", true);
     private final JPanel content = new SmoothScrollUtil.ResponsiveListPanel(null);
     private final JScrollPane scroll;
     private final Section books;
@@ -46,9 +51,28 @@ final class ContinueReadingPanel extends JPanel {
         sections = List.of(books, manga, ranobe);
         this.openLibrary = openLibrary;
         setOpaque(false);
+
+        header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
+        header.setOpaque(false);
+        header.setBorder(BorderFactory.createEmptyBorder(24, 28, 12, 28));
+        header.add(label("Продолжить чтение", 24, true));
+        header.add(Box.createVerticalStrut(12));
+        JPanel filterBar = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+        filterBar.setOpaque(false);
+        filterBar.setAlignmentX(Component.LEFT_ALIGNMENT);
+        filterBar.getAccessibleContext().setAccessibleName("Фильтр по типу материала");
+        ButtonGroup filters = new ButtonGroup();
+        addFilter(filterBar, filters, allFilter);
+        for (Section section : sections) {
+            filterBar.add(Box.createHorizontalStrut(12));
+            addFilter(filterBar, filters, section.filter);
+        }
+        header.add(filterBar);
+        add(header, BorderLayout.NORTH);
+
         content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
         content.setOpaque(false);
-        content.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 28));
+        content.setBorder(BorderFactory.createEmptyBorder(0, 28, 24, 28));
         scroll = SmoothScrollUtil.enhanceAndReturn(new JScrollPane(content));
         scroll.setBorder(BorderFactory.createEmptyBorder());
         scroll.setOpaque(false);
@@ -56,7 +80,16 @@ final class ContinueReadingPanel extends JPanel {
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.getAccessibleContext().setAccessibleName("Список для продолжения чтения");
         add(scroll);
-        rebuild();
+        showResults();
+    }
+
+    private void addFilter(JPanel bar, ButtonGroup group, JRadioButton filter) {
+        ModernUiFactory.styleRadioButton(filter, theme);
+        group.add(filter);
+        bar.add(filter);
+        filter.addItemListener(event -> {
+            if (event.getStateChange() == ItemEvent.SELECTED) showResults();
+        });
     }
 
     void refresh(List<Book> library, List<Entry> manga, List<Entry> ranobe) {
@@ -67,8 +100,7 @@ final class ContinueReadingPanel extends JPanel {
                 .toList());
         this.manga.setEntries(manga);
         this.ranobe.setEntries(ranobe);
-        rebuild();
-        SmoothScrollUtil.resetScroll(scroll, 0);
+        showResults();
     }
 
     private static String bookDetail(Book book) {
@@ -81,6 +113,7 @@ final class ContinueReadingPanel extends JPanel {
     void applyTheme(ThemePalette theme) {
         this.theme = theme;
         ModernUiFactory.styleScrollPane(scroll, theme);
+        restyle(header);
         restyle(content);
     }
 
@@ -89,6 +122,8 @@ final class ContinueReadingPanel extends JPanel {
             styleCard(card);
         } else if (component instanceof JLabel label) {
             styleLabel(label);
+        } else if (component instanceof JRadioButton filter) {
+            ModernUiFactory.styleRadioButton(filter, theme);
         } else if (component instanceof JButton button) {
             if (button == emptyAction) ModernUiFactory.stylePrimaryButton(button, theme);
             else ModernUiFactory.styleFlatButton(button, theme);
@@ -98,62 +133,67 @@ final class ContinueReadingPanel extends JPanel {
         }
     }
 
-    void focusFirst() {
-        if (emptyAction != null) {
-            emptyAction.requestFocusInWindow();
-            return;
-        }
+    private void focusFilter() {
         for (Section section : sections) {
-            if (!section.entries.isEmpty()) {
-                section.focusEntry(section.start);
+            if (section.filter.isSelected()) {
+                section.filter.requestFocusInWindow();
                 return;
             }
         }
+        allFilter.requestFocusInWindow();
     }
 
     void focusBook(String id) {
-        for (int index = 0; index < books.entries.size(); index++) {
-            if (books.entries.get(index).id().equals(id)) {
-                books.focusEntry(index);
-                return;
+        if (includes(books)) {
+            for (int index = 0; index < books.entries.size(); index++) {
+                if (books.entries.get(index).id().equals(id)) {
+                    books.focusEntry(index);
+                    return;
+                }
             }
         }
-        focusFirst();
+        focusFilter();
     }
 
-    private void rebuild() {
+    private boolean includes(Section section) {
+        return allFilter.isSelected() || section.filter.isSelected();
+    }
+
+    private void showResults() {
         content.removeAll();
         emptyAction = null;
-        content.add(label("Продолжить чтение", 24, true));
-        content.add(Box.createVerticalStrut(16));
 
-        if (sections.stream().allMatch(section -> section.entries.isEmpty())) {
-            content.add(emptyState());
-        } else {
-            for (Section section : sections) {
-                if (section.entries.isEmpty()) continue;
-                section.rebuild();
-                content.add(section);
-                content.add(Box.createVerticalStrut(16));
-            }
+        for (Section section : sections) {
+            if (!includes(section) || section.entries.isEmpty()) continue;
+            section.rebuild();
+            content.add(section);
+            content.add(Box.createVerticalStrut(16));
         }
 
+        if (content.getComponentCount() == 0) content.add(emptyState());
         content.add(Box.createVerticalGlue());
         content.revalidate();
         content.repaint();
+        SmoothScrollUtil.resetScroll(scroll, 0);
     }
 
     private JPanel emptyState() {
         BookCard card = surface();
         JPanel message = new JPanel(new BorderLayout(0, 5));
         message.setOpaque(false);
-        message.add(label("Пока нет сохранённых позиций", 16, true), BorderLayout.NORTH);
-        message.add(label("Начните читать книгу, мангу или ранобэ, чтобы вернуться к ним здесь.", 13, false));
+        String title = allFilter.isSelected() ? "Пока нет сохранённых позиций"
+                : "В этом разделе пока нет сохранённых позиций";
+        message.add(label(title, 16, true), BorderLayout.NORTH);
+        if (allFilter.isSelected()) {
+            message.add(label("Начните читать книгу, мангу или ранобэ, чтобы вернуться к ним здесь.", 13, false));
+        }
         card.add(message);
 
-        emptyAction = ModernUiFactory.createPrimaryButton("Открыть библиотеку", theme);
-        emptyAction.addActionListener(event -> openLibrary.run());
-        card.add(emptyAction, BorderLayout.EAST);
+        if (includes(books)) {
+            emptyAction = ModernUiFactory.createPrimaryButton("Открыть библиотеку", theme);
+            emptyAction.addActionListener(event -> openLibrary.run());
+            card.add(emptyAction, BorderLayout.EAST);
+        }
         fitHeight(card);
         return card;
     }
@@ -202,6 +242,7 @@ final class ContinueReadingPanel extends JPanel {
 
     private final class Section extends JPanel {
         private final String title;
+        private final JRadioButton filter;
         private final Consumer<String> open;
         private final JPanel cards = new JPanel();
         private final List<JButton> actions = new ArrayList<>(PAGE_SIZE);
@@ -213,6 +254,7 @@ final class ContinueReadingPanel extends JPanel {
 
         Section(String title, Consumer<String> open) {
             this.title = title;
+            filter = new JRadioButton(title);
             this.open = open;
             setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
             setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -224,7 +266,8 @@ final class ContinueReadingPanel extends JPanel {
 
         void setEntries(List<Entry> entries) {
             this.entries = List.copyOf(entries);
-            start = 0;
+            int lastEntry = Math.max(0, entries.size() - 1);
+            start = Math.min(start, lastEntry / PAGE_SIZE * PAGE_SIZE);
         }
 
         void rebuild() {

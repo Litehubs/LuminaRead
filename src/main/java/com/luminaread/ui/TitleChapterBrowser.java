@@ -1,5 +1,7 @@
 package com.luminaread.ui;
 
+import com.luminaread.util.WrapLayout;
+
 import javax.swing.*;
 import java.awt.*;
 import java.awt.event.ActionEvent;
@@ -13,13 +15,19 @@ final class TitleChapterBrowser extends JPanel {
     private final JLabel status;
     private final JComponent filter;
     private final JButton read = new JButton("▶ Читать выбранную главу");
+    private final JButton download;
+    private final JButton onDevice = new JButton("На устройстве");
+    private final JLabel downloadStatus;
     private final JScrollPane scroll;
 
-    TitleChapterBrowser(JList<?> chapters, JLabel status, JComponent filter, IntConsumer openChapter) {
+    TitleChapterBrowser(JList<?> chapters, JLabel status, JComponent filter, IntConsumer openChapter,
+                        JButton download, JLabel downloadStatus, Runnable openDownloads) {
         super(new BorderLayout(0, 8));
         this.chapters = chapters;
         this.status = status;
         this.filter = filter;
+        this.download = download;
+        this.downloadStatus = downloadStatus;
         setOpaque(false);
 
         chapters.setCellRenderer(new ThemedListCellRenderer());
@@ -45,6 +53,17 @@ final class TitleChapterBrowser extends JPanel {
             header.add(filter, BorderLayout.NORTH);
         }
         header.add(status, BorderLayout.CENTER);
+        JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEADING, 8, 0));
+        actions.setOpaque(false);
+        actions.add(read);
+        actions.add(download);
+        actions.add(onDevice);
+        JPanel actionArea = new JPanel(new BorderLayout(0, 4));
+        actionArea.setOpaque(false);
+        actionArea.add(actions, BorderLayout.CENTER);
+        actionArea.add(downloadStatus, BorderLayout.SOUTH);
+        header.add(actionArea, BorderLayout.SOUTH);
+        onDevice.addActionListener(event -> openDownloads.run());
 
         read.addActionListener(event -> {
             if (chapters.getModel().getSize() > 0) {
@@ -63,7 +82,6 @@ final class TitleChapterBrowser extends JPanel {
         SmoothScrollUtil.enhance(scroll);
         add(header, BorderLayout.NORTH);
         add(scroll, BorderLayout.CENTER);
-        add(read, BorderLayout.SOUTH);
     }
 
     void applyTheme(ThemePalette theme) {
@@ -79,6 +97,9 @@ final class TitleChapterBrowser extends JPanel {
             }
         }
         ModernUiFactory.stylePrimaryButton(read, theme);
+        ModernUiFactory.styleFlatButton(download, theme);
+        ModernUiFactory.styleFlatButton(onDevice, theme);
+        downloadStatus.setForeground(theme.getTextSecondary());
         ModernUiFactory.styleScrollPane(scroll, theme);
         scroll.getViewport().setBackground(theme.getCardBackground());
         scroll.setBorder(FocusCue.border(theme.getControlBorder(), theme.getTextPrimary(), chapters));
