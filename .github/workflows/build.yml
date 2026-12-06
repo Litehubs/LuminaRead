@@ -175,32 +175,32 @@ jobs:
       - name: Build native installer
         shell: pwsh
         run: ./packaging/build.ps1 -Type '${{ matrix.type }}'
-      - name: Fetch the verified 2.1.0 upgrade baseline
+      - name: Fetch the verified 2.2.0 upgrade baseline
         shell: pwsh
         env:
           PACKAGE_TYPE: ${{ matrix.type }}
         run: |
           $file, $checksum = switch ($env:PACKAGE_TYPE) {
-            'exe' { 'LuminaRead-2.1.0-windows-x64.exe', '4b38f725ce16047d3cf3bdb6131eac9aac7bd35a40c908696ed7cee5a7fac84e' }
-            'deb' { 'LuminaRead-2.1.0-linux-amd64.deb', '63635c801414250305c1bcee48853ee33f7af6ec9268f90cc96929490b834487' }
-            'dmg' { 'LuminaRead.jar', '5c2fa88ec9c47e2bba4d8dbddbcada4315495fbe353e87b044c43839fc810970' }
+            'exe' { 'LuminaRead-2.2.0-windows-x64.exe', '3edcf02d3dc181805c337fdafe78ec96c7cb42a0510b3cd7e2c3cf0e2aa17a46' }
+            'deb' { 'LuminaRead-2.2.0-linux-amd64.deb', '05d0ef7dd6366ea8c69309131aa81bae2ef213139cc98aa57d02263794e0df2b' }
+            'dmg' { 'LuminaRead.jar', '657ac0baf94f3af9192c6d777f869babd4d3d8f8256272ec402b9ed5cec6350a' }
             default { throw 'No upgrade baseline for this package type' }
           }
           $baseline = Join-Path $env:RUNNER_TEMP $file
-          Invoke-WebRequest -Uri "https://github.com/Litehubs/LuminaRead/releases/download/v2.1.0/$file" -OutFile $baseline
+          Invoke-WebRequest -Uri "https://github.com/Litehubs/LuminaRead/releases/download/v2.2.0/$file" -OutFile $baseline
           if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne $checksum) {
             throw "Upgrade baseline checksum mismatch: $file"
           }
           "BASELINE=$baseline" >> $env:GITHUB_ENV
-      - name: Upgrade the Windows installation from 2.1.0
+      - name: Upgrade the Windows installation from 2.2.0
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./packaging/check-install.ps1 -PreviousInstaller $env:BASELINE -PreviousVersion '2.1.0'
+        run: ./packaging/check-install.ps1 -PreviousInstaller $env:BASELINE -PreviousVersion '2.2.0'
       - name: Install and launch from an isolated profile on Ubuntu
         if: runner.os == 'Linux'
         shell: pwsh
         run: ./packaging/check-install.ps1
-      - name: Upgrade from 2.1.0 on Debian 12
+      - name: Upgrade from 2.2.0 on Debian 12
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -208,7 +208,7 @@ jobs:
           packages=(target/packaging/installers/*.deb)
           test "${#packages[@]}" -eq 1
           bash packaging/check-install-linux.sh "$BASELINE" "${packages[0]}" target/test-classes
-      - name: Open the installed app with a 2.1.0 library on macOS
+      - name: Open the installed app with a 2.2.0 library on macOS
         if: runner.os == 'macOS'
         shell: bash
         run: |
