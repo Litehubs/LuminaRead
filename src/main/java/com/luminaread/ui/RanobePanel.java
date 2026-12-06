@@ -10,7 +10,6 @@ import com.luminaread.service.IRanobeService;
 import com.luminaread.service.ITtsService;
 import com.luminaread.service.MediaCacheService;
 import com.luminaread.service.TtsService;
-import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.service.offline.ChapterStore;
@@ -43,13 +42,9 @@ public class RanobePanel extends JPanel {
 
     private final IRanobeService ranobeService;
     private final java.util.function.Function<String, Image> coverLoader;
-    private final YandexAuthService yandexService = YandexAuthService.getInstance();
     private final AtomicInteger loadToken = new AtomicInteger(0);
     private final PanelWorkers workers = new PanelWorkers(4);
     private volatile boolean disposed;
-    private final Consumer<YandexAuthService.Account> authListener = account -> {
-        if (!disposed) updateAuthButtonState(account);
-    };
     private final LatestSwingRequest<List<RanobeItem>> searchRequests = new LatestSwingRequest<>();
     private final LatestSwingRequest<List<Entry>> offlineListRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<Entry> downloadRequest = new LatestSwingRequest<>();
@@ -91,7 +86,6 @@ public class RanobePanel extends JPanel {
     });
     private final SmoothScrollUtil.ResponsiveListPanel gridContainer = new SmoothScrollUtil.ResponsiveListPanel(new GridLayout(0, 2, 14, 14));
     private final JLabel statusLabel = new JLabel("Готово к поиску ранобэ и новелл");
-    private final JButton authBtn = new JButton("🟡 Войти через Яндекс ID");
 
     private RanobeItem currentRanobe;
     private long resumeVersion;
@@ -197,8 +191,6 @@ public class RanobePanel extends JPanel {
         add(mainContainer, BorderLayout.CENTER);
 
         applyTheme(currentTheme);
-        yandexService.addListener(authListener);
-        updateAuthButtonState(yandexService.account());
 
         if (initialSearch) openCatalog();
     }
@@ -237,7 +229,6 @@ public class RanobePanel extends JPanel {
         if (disposed) return;
         disposed = true;
         cancelViewTransition();
-        yandexService.removeListener(authListener);
         searchRequests.cancel();
         offlineListRequest.cancel();
         detailRequests.invalidate();
@@ -304,19 +295,7 @@ public class RanobePanel extends JPanel {
                 this::onCategoryChanged);
     }
 
-    private void updateAuthButtonState(YandexAuthService.Account account) {
-        if (account.status() == YandexAuthService.Status.VERIFIED) {
-            authBtn.setText("🟡 " + account.profile().title());
-            ModernUiFactory.stylePrimaryButton(authBtn, currentTheme);
-        } else {
-            authBtn.setText(account.status() == YandexAuthService.Status.SAVED
-                    ? "🟡 Войти снова" : "🟡 Войти через Яндекс ID");
-            ModernUiFactory.styleFlatButton(authBtn, currentTheme);
-        }
-    }
-
     private CatalogExploreView buildExploreView() {
-        authBtn.addActionListener(e -> showAuthDialog());
         categoryTabs.addActionListener(e -> onCategoryChanged());
         clearHistoryButton.setVisible(false);
         clearHistoryButton.addActionListener(e -> clearHistory());
@@ -328,7 +307,7 @@ public class RanobePanel extends JPanel {
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, null, clearHistoryButton);
         return new CatalogExploreView("Ранобэ и новеллы",
-                authBtn, filters, searchField, searchButton, updates, gridContainer, statusLabel);
+                filters, searchField, searchButton, updates, gridContainer, statusLabel);
     }
 
     private List<ChapterUpdates.Title> chapterChecks() {
@@ -1192,10 +1171,6 @@ public class RanobePanel extends JPanel {
         dialog.setVisible(true);
     }
 
-    public void showAuthDialog() {
-        AuthDialog.show(this, currentTheme);
-    }
-
     public void applyTheme(ThemePalette theme) {
         if (theme == null) return;
         this.currentTheme = theme;
@@ -1209,7 +1184,6 @@ public class RanobePanel extends JPanel {
         CatalogToolbar.apply(readerToolbar, theme);
         CatalogToolbar.apply(readerFooter, theme);
         ModernUiFactory.styleScrollPane(readerScrollPane, theme);
-        updateAuthButtonState(yandexService.account());
         ModernUiFactory.stylePrimaryButton(textSettingsBtn, theme);
         updateModeButtonsVisual();
         CatalogToolbar.styleMode(autoScrollBtn, autoScroll != null && autoScroll.isRunning(), theme);

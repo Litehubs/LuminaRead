@@ -6,7 +6,6 @@ import com.luminaread.service.ITtsService;
 import com.luminaread.service.LibraryStorageService;
 import com.luminaread.service.OnlineCatalogService;
 import com.luminaread.service.TtsService;
-import com.luminaread.service.YandexAuthService;
 import com.luminaread.util.WrapLayout;
 
 import javax.swing.BorderFactory;
@@ -59,9 +58,6 @@ public class SettingsPanel extends JPanel {
     private final DownloadsSection downloads;
     private final BackupSection backups;
     private final AppUpdatesSection appUpdates = new AppUpdatesSection();
-    private final YandexAuthService yandex = YandexAuthService.getInstance();
-    private final JLabel accountLabel = new JLabel();
-    private final Consumer<YandexAuthService.Account> authListener = this::updateAccountLabel;
 
     private ThemePalette currentTheme;
 
@@ -122,8 +118,6 @@ public class SettingsPanel extends JPanel {
         clearOcrCacheButton.addActionListener(e -> clearOcrCache());
         buildSettings();
         applyTheme(currentTheme);
-        yandex.addListener(authListener);
-        updateAccountLabel(yandex.account());
     }
 
     private void buildSettings() {
@@ -151,7 +145,6 @@ public class SettingsPanel extends JPanel {
         addSection(buildAppearance(s));
         addSection(buildTypography(s));
         addSection(buildReaderControls(s));
-        addSection(buildAccount());
     }
 
     private void addSection(JPanel section) {
@@ -446,28 +439,6 @@ public class SettingsPanel extends JPanel {
         return controlSection;
     }
 
-    private JPanel buildAccount() {
-        JPanel accountsSection = createSectionCard("Аккаунт Яндекс ID");
-
-        JPanel accountInfoRow = new JPanel(new WrapLayout(FlowLayout.LEFT, 14, 6));
-        accountInfoRow.setOpaque(false);
-        accountInfoRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        updateAccountLabel(yandex.account());
-        accountLabel.setFont(ModernUiFactory.uiFont(Font.BOLD, 13));
-        themeStyles.add(theme -> accountLabel.setForeground(theme.getTextPrimary()));
-
-        JButton manageAuthBtn = ModernUiFactory.createPrimaryButton("Управление аккаунтом", currentTheme);
-        themeStyles.add(theme -> ModernUiFactory.stylePrimaryButton(manageAuthBtn, theme));
-        manageAuthBtn.addActionListener(e -> AuthDialog.show(this, currentTheme));
-
-        accountInfoRow.add(accountLabel);
-        accountInfoRow.add(manageAuthBtn);
-
-        accountsSection.add(accountInfoRow);
-        return accountsSection;
-    }
-
     private void buildThemeButtons() {
         themeButtonsGrid.removeAll();
         for (ThemePalette palette : ThemePalette.PRESETS.values()) {
@@ -493,17 +464,7 @@ public class SettingsPanel extends JPanel {
         downloads.refresh();
     }
 
-    private void updateAccountLabel(YandexAuthService.Account account) {
-        String status = switch (account.status()) {
-            case SIGNED_OUT -> "Не подключён";
-            case SAVED -> "Требуется вход · " + account.profile().title();
-            case VERIFIED -> account.profile().title();
-        };
-        accountLabel.setText("Яндекс ID: " + status);
-    }
-
     void disposeResources() {
-        yandex.removeListener(authListener);
         downloads.disposeResources();
         backups.disposeResources();
         appUpdates.disposeResources();

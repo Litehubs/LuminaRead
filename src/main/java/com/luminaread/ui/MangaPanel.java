@@ -4,7 +4,6 @@ import com.luminaread.model.manga.MangaChapter;
 import com.luminaread.model.manga.MangaItem;
 import com.luminaread.model.manga.MangaSearchResult;
 import com.luminaread.service.IMangaService;
-import com.luminaread.service.YandexAuthService;
 import com.luminaread.service.catalog.CatalogPreferences;
 import com.luminaread.service.catalog.ChapterUpdates;
 import com.luminaread.service.offline.ChapterStore;
@@ -65,16 +64,12 @@ public class MangaPanel extends JPanel {
 
     private final IMangaService mangaService;
     private final ChapterStore offlineStore;
-    private final YandexAuthService yandexService = YandexAuthService.getInstance();
     private final MangaPageLoader pageLoader;
     private final AtomicInteger currentLoadToken = new AtomicInteger(0);
     private final AtomicInteger catalogRenderToken = new AtomicInteger();
     private final AtomicInteger downloadToken = new AtomicInteger();
     private final PanelWorkers workers = new PanelWorkers(6);
     private volatile boolean disposed;
-    private final Consumer<YandexAuthService.Account> authListener = account -> {
-        if (!disposed) updateAuthButtonState(account);
-    };
     private final LatestSwingRequest<MangaSearchResult> mangaSearch = new LatestSwingRequest<>();
     private final LatestSwingRequest<ImageIcon> detailCoverRequest = new LatestSwingRequest<>();
     private final LatestSwingRequest<List<MangaChapter>> detailChaptersRequest = new LatestSwingRequest<>();
@@ -113,7 +108,6 @@ public class MangaPanel extends JPanel {
     private final GridLayout offlineGrid = new GridLayout(0, 1, 0, 8);
     private final SmoothScrollUtil.ResponsiveListPanel gridContainer = new SmoothScrollUtil.ResponsiveListPanel(catalogGrid);
     private final JLabel statusLabel = new JLabel("Готово к поиску манги и манхвы");
-    private final JButton authBtn = new JButton("🟡 Войти через Яндекс ID");
 
     private MangaItem currentManga;
     private long resumeVersion;
@@ -202,8 +196,6 @@ public class MangaPanel extends JPanel {
         add(mainContainer, BorderLayout.CENTER);
 
         applyTheme(currentTheme);
-        yandexService.addListener(authListener);
-        updateAuthButtonState(yandexService.account());
 
         if (initialSearch) openCatalog();
     }
@@ -242,7 +234,6 @@ public class MangaPanel extends JPanel {
         closePageScroll();
         disposed = true;
         cancelViewTransition();
-        yandexService.removeListener(authListener);
         mangaSearch.cancel();
         offlineListRequest.cancel();
         cancelDownload();
@@ -302,19 +293,7 @@ public class MangaPanel extends JPanel {
                 this::refreshCatalog);
     }
 
-    private void updateAuthButtonState(YandexAuthService.Account account) {
-        if (account.status() == YandexAuthService.Status.VERIFIED) {
-            authBtn.setText("🟡 " + account.profile().title());
-            ModernUiFactory.stylePrimaryButton(authBtn, currentTheme);
-        } else {
-            authBtn.setText(account.status() == YandexAuthService.Status.SAVED
-                    ? "🟡 Войти снова" : "🟡 Войти через Яндекс ID");
-            ModernUiFactory.styleFlatButton(authBtn, currentTheme);
-        }
-    }
-
     private CatalogExploreView buildExploreView() {
-        authBtn.addActionListener(e -> showAuthDialog());
         categoryTabs.addActionListener(e -> refreshCatalog());
         sourceSelector.addActionListener(e -> refreshCatalog());
         clearHistoryButton.setVisible(false);
@@ -328,7 +307,7 @@ public class MangaPanel extends JPanel {
 
         JPanel filters = CatalogExploreView.filters(categoryTabs, sourceSelector, clearHistoryButton);
         return new CatalogExploreView("Манга и манхва",
-                authBtn, filters, searchField, find, updates, gridContainer, statusLabel);
+                filters, searchField, find, updates, gridContainer, statusLabel);
     }
 
     private List<ChapterUpdates.Title> chapterChecks(String language) {
@@ -808,10 +787,6 @@ public class MangaPanel extends JPanel {
                 value -> { autoHideSidebar = value; if (onToggleSidebar != null) onToggleSidebar.accept(!value); savePreferences(); });
         dialog.add(MangaSettingsView.create(state, actions, dialog::dispose, currentTheme));
         dialog.pack(); dialog.setLocationRelativeTo(this); dialog.setVisible(true);
-    }
-
-    public void showAuthDialog() {
-        AuthDialog.show(this, currentTheme);
     }
 
     private void navigateReader(int dir) {
@@ -1401,7 +1376,6 @@ public class MangaPanel extends JPanel {
         for (Component component : readerCanvasPanel.getComponents()) {
             if (component instanceof MangaPageView page) page.applyTheme(theme);
         }
-        updateAuthButtonState(yandexService.account());
         ModernUiFactory.stylePrimaryButton(settingsPopupBtn, theme);
         updateModeButtonsUi();
         CatalogToolbar.styleMode(autoScrollBtn, autoScroll != null && autoScroll.isRunning(), theme);

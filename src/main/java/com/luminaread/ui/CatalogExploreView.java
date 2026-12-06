@@ -16,7 +16,7 @@ final class CatalogExploreView extends JPanel {
     private final JPanel results;
     private final JLabel status;
 
-    CatalogExploreView(String title, JButton authButton, JPanel filters, JTextField searchField,
+    CatalogExploreView(String title, JPanel filters, JTextField searchField,
                        JButton searchButton, FavoriteUpdates actions, JPanel results, JLabel status) {
         super(new BorderLayout(0, 14));
         this.filters = filters;
@@ -30,9 +30,7 @@ final class CatalogExploreView extends JPanel {
 
         heading = new JLabel(title);
         heading.setFont(ModernUiFactory.uiFont(Font.BOLD, 24));
-        JPanel headingRow = row();
-        headingRow.add(heading, BorderLayout.CENTER);
-        headingRow.add(authButton, BorderLayout.EAST);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JPanel searchRow = row();
         searchRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
@@ -42,7 +40,7 @@ final class CatalogExploreView extends JPanel {
         JPanel header = new JPanel();
         header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
         header.setOpaque(false);
-        header.add(headingRow);
+        header.add(heading);
         header.add(Box.createVerticalStrut(8));
         header.add(filters);
         header.add(Box.createVerticalStrut(8));
