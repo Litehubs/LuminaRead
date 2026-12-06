@@ -18,7 +18,6 @@ public final class SystemBrowser {
             if (!desktop.isSupported(Desktop.Action.BROWSE)) throw new IOException("Браузер недоступен.");
             desktop.browse(address);
         } catch (IOException | UnsupportedOperationException | SecurityException ex) {
-            // Desktop failures can include the URL and its OAuth state.
             throw new IOException("Не удалось открыть браузер.", ex);
         }
     }

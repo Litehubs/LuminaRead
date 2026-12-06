@@ -22,7 +22,7 @@ class CatalogCardTest {
             var query = new JTextField();
             var search = new JButton("Поиск");
             var status = new JLabel("Готово");
-            var view = new CatalogExploreView("Манга", new JButton("Войти"), filters, query, search,
+            var view = new CatalogExploreView("Манга", filters, query, search,
                     new FavoriteUpdates(false, language -> java.util.List.of()), results, status);
             for (ThemePalette theme : ThemePalette.PRESETS.values()) {
                 view.applyTheme(theme);
