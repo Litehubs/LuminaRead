@@ -35,6 +35,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.JTextArea;
@@ -123,8 +124,10 @@ public final class DesktopSmoke {
                 verifyShelfThemes(windows[0]);
                 verifySettingsThemes(windows[0]);
                 verifyWorkspaceThemes(windows[0]);
+                verifyEmptyCatalogSearch(windows[0]);
             });
             verifyMotionSetting(windows[0]);
+            verifyNeonCoastSelection(windows[0]);
             if (java.util.Arrays.asList(args).contains("--check-focus")) {
                 onEdt(() -> {
                     windows[0].toFront();
@@ -981,6 +984,40 @@ public final class DesktopSmoke {
         }
         window.switchView("LIBRARY");
         window.applyGlobalTheme(ThemePalette.byId(null));
+    }
+
+    private static void verifyEmptyCatalogSearch(MainWindow window) {
+        window.switchView("CATALOG");
+        var catalog = find(window, OnlineCatalogPanel.class);
+        var label = find(catalog, JLabel.class, "Книга или автор:");
+        require(label != null && label.getLabelFor() instanceof JTextField, "Catalog search needs a label");
+        var query = (JTextField) label.getLabelFor();
+        var progress = find(catalog, JProgressBar.class, "Ход поиска книг");
+        require(progress != null && query.getText().isEmpty(), "Catalog search must start empty");
+        button(catalog, "Найти книги").doClick(0);
+        require(!progress.isVisible(), "Empty catalog search started a request");
+        query.setText("   ");
+        query.postActionEvent();
+        require(!progress.isVisible() && find(catalog, JLabel.class, "Введите название книги или имя автора.") != null,
+                "Whitespace-only catalog search should show the prompt");
+        query.setText("");
+        window.switchView("LIBRARY");
+    }
+
+    private static void verifyNeonCoastSelection(MainWindow window) throws Exception {
+        onEdt(() -> {
+            window.switchView("SETTINGS");
+            var settings = find(window, SettingsPanel.class);
+            var choice = find(settings, JButton.class, ThemePalette.byId(NeonCoast.THEME_ID).getDisplayName());
+            require(choice != null, "Missing Neon Coast theme choice");
+            choice.doClick(0);
+        });
+        await(() -> NeonCoast.THEME_ID.equals(new LibraryStorageService().getSettings().getThemeId()),
+                "save Neon Coast theme selection");
+        onEdt(() -> {
+            find(find(window, SettingsPanel.class), JButton.class, ThemePalette.byId(null).getDisplayName()).doClick(0);
+            window.switchView("LIBRARY");
+        });
     }
 
     private static void verifyReadableText(Container root, Color background, ThemePalette theme) {

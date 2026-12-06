@@ -92,12 +92,18 @@ final class SidebarArt extends JComponent {
     }
 
     private void paintArt(Graphics2D g) {
+        double sweep = timer.isRunning() && !isPaintingForPrint()
+                ? Math.min(1, (System.nanoTime() - startedAt) / (double) SWEEP_NANOS) : 0;
+        if (NeonCoast.matches(theme)) {
+            NeonCoast.paintSidebar(g, sweep);
+            return;
+        }
+
         boolean dark = theme.isDark();
         glow(g, 106, 92, 82, dark ? 30 : 19);
-        if (timer.isRunning() && !isPaintingForPrint()) {
-            double progress = Math.min(1, (System.nanoTime() - startedAt) / (double) SWEEP_NANOS);
-            float x = 30 + 140 * (float) (0.5 - 0.5 * Math.cos(Math.PI * progress));
-            int opacity = (int) Math.round((dark ? 44 : 35) * Math.sin(Math.PI * progress));
+        if (sweep > 0) {
+            float x = 30 + 140 * (float) (0.5 - 0.5 * Math.cos(Math.PI * sweep));
+            int opacity = (int) Math.round((dark ? 44 : 35) * Math.sin(Math.PI * sweep));
             glow(g, x, 96, 42, opacity);
         }
 
