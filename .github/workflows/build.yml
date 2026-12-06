@@ -250,6 +250,5 @@ jobs:
           assets=("LuminaRead-$version-windows-x64.exe" "LuminaRead-$version-linux-amd64.deb"
                   "LuminaRead-$version-macos-arm64.dmg" "LuminaRead-$version-macos-x64.dmg" LuminaRead.jar)
           sha256sum -- "${assets[@]}" > SHA256SUMS
-          gh release create "$RELEASE_TAG" --verify-tag --draft --title "LuminaRead $RELEASE_TAG" \
-            --notes 'Windows x64: EXE. Ubuntu / Debian amd64: DEB. macOS: DMG for Apple Silicon (arm64) or Intel (x64). These packages include Java. The standalone LuminaRead.jar requires Java 17 or later.' \
+          gh release create "$RELEASE_TAG" --verify-tag --draft --generate-notes --title "LuminaRead $RELEASE_TAG" \
             "${assets[@]}" SHA256SUMS
