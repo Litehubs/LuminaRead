@@ -58,6 +58,7 @@ public class SettingsPanel extends JPanel {
     private final LatestSwingRequest<Void> ocrCacheClear = new LatestSwingRequest<>();
     private final DownloadsSection downloads;
     private final BackupSection backups;
+    private final AppUpdatesSection appUpdates = new AppUpdatesSection();
     private final YandexAuthService yandex = YandexAuthService.getInstance();
     private final JLabel accountLabel = new JLabel();
     private final Consumer<YandexAuthService.Account> authListener = this::updateAccountLabel;
@@ -143,6 +144,9 @@ public class SettingsPanel extends JPanel {
         mainContainer.add(backups);
         mainContainer.add(Box.createVerticalStrut(16));
 
+        JPanel updatesCard = createSectionCard("Обновления LuminaRead");
+        updatesCard.add(appUpdates);
+        addSection(updatesCard);
         addSection(buildOcrCache());
         addSection(buildAppearance(s));
         addSection(buildTypography(s));
@@ -502,6 +506,7 @@ public class SettingsPanel extends JPanel {
         yandex.removeListener(authListener);
         downloads.disposeResources();
         backups.disposeResources();
+        appUpdates.disposeResources();
         clearOcrCacheButton.setEnabled(false);
         ocrCacheClear.cancel();
     }
@@ -614,6 +619,7 @@ public class SettingsPanel extends JPanel {
         ModernUiFactory.styleScrollPane(mainScroll, theme);
         downloads.applyTheme(theme);
         backups.applyTheme(theme);
+        appUpdates.applyTheme(theme);
         themeStyles.forEach(style -> style.accept(theme));
         revalidate();
         repaint();
