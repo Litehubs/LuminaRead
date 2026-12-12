@@ -264,7 +264,8 @@ public class OnlineCatalogPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "Вставьте прямую ссылку на файл книги (.fb2, .epub, .pdf, .txt).");
             return;
         }
-        downloadAndImportBook(url, "Скачанная книга", null);
+        if (disposed) return;
+        downloadAndImportBook(catalogService.createDirectLibraryDownload("Скачанная книга", null, url));
     }
 
     private void renderSearchResults(SearchResult result) {
@@ -344,7 +345,11 @@ public class OnlineCatalogPanel extends JPanel {
                 String url = download.getValue();
                 JButton button = ModernUiFactory.createPrimaryButton("Скачать " + format, currentTheme);
                 button.getAccessibleContext().setAccessibleName(button.getText() + " — " + item.getTitle());
-                button.addActionListener(e -> downloadAndImportBook(url, item.getTitle(), format));
+                button.addActionListener(e -> {
+                    if (disposed) return;
+                    downloadAndImportBook(catalogService.createLibraryDownload(
+                            item.getTitle(), format, url, item.getLocalOrigin()));
+                });
                 downloads.add(button);
             }
 
@@ -366,9 +371,7 @@ public class OnlineCatalogPanel extends JPanel {
         }
     }
 
-    private void downloadAndImportBook(String url, String title, String formatHint) {
-        if (disposed) return;
-        DownloadTask task = catalogService.createLibraryDownload(title, formatHint, url);
+    private void downloadAndImportBook(DownloadTask task) {
         currentDownload = task;
         refreshDownloadProgress();
         downloadJobs.start(task, imported -> {

@@ -6,17 +6,20 @@ import com.luminaread.model.OnlineBookItem;
 import com.luminaread.service.catalog.BookDownloader;
 import com.luminaread.util.BoundedHttpBody;
 import com.luminaread.util.HttpRequests;
+import com.luminaread.util.TimedInput;
 import com.luminaread.service.catalog.IBookDownloader;
 import com.luminaread.service.catalog.OpdsFeedParser;
 
 import javax.swing.SwingUtilities;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -51,12 +54,15 @@ public class OnlineCatalogService implements IOnlineCatalogService {
     private static final String USER_AGENT =
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) LuminaRead/2.2";
 
+    private static final int MAX_FEED_BYTES = 4 * 1024 * 1024;
+    private static final String FEED_TOO_LARGE = "Ответ каталога превышает допустимый размер.";
     private static final HttpResponse.BodyHandler<byte[]> FEED_BODY =
-            BoundedHttpBody.bounded(4 * 1024 * 1024, "Ответ каталога превышает допустимый размер.");
+            BoundedHttpBody.bounded(MAX_FEED_BYTES, FEED_TOO_LARGE);
 
     private static final Pattern ARCHIVE_ID = Pattern.compile("[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}");
 
     private final HttpClient httpClient;
+    private final PublicHttp publicHttp;
     private final OpdsFeedParser opdsFeedParser;
     private final IBookDownloader bookDownloader;
     private final LibraryDownloads downloads;
@@ -68,10 +74,8 @@ public class OnlineCatalogService implements IOnlineCatalogService {
     }
 
     public OnlineCatalogService(OpdsFeedParser opdsFeedParser, IBookDownloader bookDownloader, HttpClient httpClient) {
-        this.httpClient = (httpClient != null) ? httpClient : HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(12))
-                .build();
+        this.httpClient = httpClient;
+        this.publicHttp = httpClient == null ? new PublicHttp() : null;
         this.opdsFeedParser = (opdsFeedParser != null) ? opdsFeedParser : new OpdsFeedParser();
         this.bookDownloader = (bookDownloader != null) ? bookDownloader : new BookDownloader(this.httpClient, this::notifyDownloadListeners);
         this.downloads = new LibraryDownloads(this.bookDownloader, this::notifyDownloadListeners);
@@ -139,7 +143,23 @@ public class OnlineCatalogService implements IOnlineCatalogService {
     }
 
     public DownloadTask createLibraryDownload(String title, String formatHint, String url) {
-        return downloads.track(new DownloadTask(title, formatHint, url, true));
+        return createLibraryDownload(title, formatHint, url, null);
+    }
+
+    public DownloadTask createLibraryDownload(String title, String formatHint, String url, URI localOrigin) {
+        return downloads.track(new DownloadTask(title, formatHint, url, true, localOrigin));
+    }
+
+    public DownloadTask createDirectLibraryDownload(String title, String formatHint, String url) {
+        return createLibraryDownload(title, formatHint, url, localOriginFor(url));
+    }
+
+    private static URI localOriginFor(String url) {
+        try {
+            return url == null ? null : PublicHttp.localOrigin(URI.create(url.trim()));
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 
     // ==========================================
@@ -244,11 +264,16 @@ public class OnlineCatalogService implements IOnlineCatalogService {
                 targetUrl = base + "/search?searchTerm=" + encodeUrl(optionalSearchTerm) + "&searchType=books";
             }
         }
-        return fetchOpdsFeed(targetUrl, "OPDS Каталог");
+        URI localOrigin = localOriginFor(opdsUrl.replace("{searchTerms}", "%7BsearchTerms%7D"));
+        return fetchOpdsFeed(targetUrl, "OPDS Каталог", localOrigin);
     }
 
     @Override
     public List<OnlineBookItem> fetchOpdsFeed(String feedUrl, String sourceLabel) {
+        return fetchOpdsFeed(feedUrl, sourceLabel, null);
+    }
+
+    private List<OnlineBookItem> fetchOpdsFeed(String feedUrl, String sourceLabel, URI localOrigin) {
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(feedUrl))
@@ -258,9 +283,13 @@ public class OnlineCatalogService implements IOnlineCatalogService {
                     .GET()
                     .build();
 
-            HttpResponse<byte[]> resp = HttpRequests.send(httpClient, req, FEED_BODY);
+            CatalogResponse resp = requestCatalog(req, localOrigin);
             if (resp.statusCode() >= 200 && resp.statusCode() < 300 && resp.body() != null) {
-                return opdsFeedParser.parseStrict(resp.body(), resp.uri().toString(), sourceLabel);
+                List<OnlineBookItem> books = opdsFeedParser.parseStrict(resp.body(), resp.uri().toString(), sourceLabel);
+                if (localOrigin != null && PublicHttp.sameOrigin(localOrigin, resp.uri())) {
+                    books.forEach(book -> book.setLocalOrigin(localOrigin));
+                }
+                return books;
             }
             throw new java.io.IOException("Каталог вернул HTTP " + resp.statusCode());
         } catch (InterruptedException ex) {
@@ -270,6 +299,34 @@ public class OnlineCatalogService implements IOnlineCatalogService {
             throw new IllegalStateException("Не удалось загрузить " + sourceLabel, ex);
         }
     }
+
+    private CatalogResponse requestCatalog(HttpRequest request, URI localOrigin) throws IOException, InterruptedException {
+        if (httpClient != null) {
+            var response = HttpRequests.send(httpClient, request, FEED_BODY);
+            return new CatalogResponse(response.statusCode(), response.uri(), response.body());
+        }
+
+        long start = System.nanoTime();
+        Duration timeout = request.timeout().orElseThrow();
+        try (var response = publicHttp.get(request, localOrigin)) {
+            Duration remaining = timeout.minusNanos(System.nanoTime() - start);
+            if (remaining.toMillis() <= 0) {
+                throw new HttpTimeoutException("Сервер не завершил передачу вовремя.");
+            }
+            try (var input = new TimedInput(response.body(), remaining, response::cancel)) {
+                byte[] body = input.readNBytes(MAX_FEED_BYTES + 1);
+                if (body.length > MAX_FEED_BYTES) throw new IOException(FEED_TOO_LARGE);
+                return new CatalogResponse(response.statusCode(), response.uri(), body);
+            }
+        } catch (InterruptedIOException ex) {
+            if (!Thread.currentThread().isInterrupted()) throw ex;
+            var interrupted = new InterruptedException(ex.getMessage());
+            interrupted.initCause(ex);
+            throw interrupted;
+        }
+    }
+
+    private record CatalogResponse(int statusCode, URI uri, byte[] body) {}
 
     // ==========================================
     // IBookDownloader Implementation
@@ -368,7 +425,7 @@ public class OnlineCatalogService implements IOnlineCatalogService {
                     .GET()
                     .build();
 
-            HttpResponse<byte[]> resp = HttpRequests.send(httpClient, req, FEED_BODY);
+            CatalogResponse resp = requestCatalog(req, null);
             if (resp.statusCode() != 200 || resp.body() == null) throw new java.io.IOException("HTTP " + resp.statusCode());
             if (!(com.luminaread.util.Json.parse(new String(resp.body(), StandardCharsets.UTF_8)) instanceof java.util.Map<?, ?> root)
                     || !(root.get("results") instanceof List<?> books)) throw new java.io.IOException("Некорректный ответ каталога");
@@ -437,7 +494,7 @@ public class OnlineCatalogService implements IOnlineCatalogService {
                     .GET()
                     .build();
 
-            HttpResponse<byte[]> iaResp = HttpRequests.send(httpClient, iaReq, FEED_BODY);
+            CatalogResponse iaResp = requestCatalog(iaReq, null);
             if (iaResp.statusCode() != 200 || iaResp.body() == null) throw new java.io.IOException("HTTP " + iaResp.statusCode());
             if (!(com.luminaread.util.Json.parse(new String(iaResp.body(), StandardCharsets.UTF_8)) instanceof java.util.Map<?, ?> root)
                     || !(root.get("response") instanceof java.util.Map<?, ?> response)
@@ -464,7 +521,7 @@ public class OnlineCatalogService implements IOnlineCatalogService {
                     .GET()
                     .build();
 
-            HttpResponse<byte[]> resp = HttpRequests.send(httpClient, req, FEED_BODY);
+            CatalogResponse resp = requestCatalog(req, null);
             if (resp.statusCode() != 200 || resp.body() == null) throw new java.io.IOException("HTTP " + resp.statusCode());
             if (!(com.luminaread.util.Json.parse(new String(resp.body(), StandardCharsets.UTF_8)) instanceof java.util.Map<?, ?> root)
                     || !(root.get("docs") instanceof List<?> docs)) throw new java.io.IOException("Некорректный ответ каталога");

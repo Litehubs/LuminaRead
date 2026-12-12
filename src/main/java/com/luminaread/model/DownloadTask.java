@@ -1,6 +1,7 @@
 package com.luminaread.model;
 
 import java.io.File;
+import java.net.URI;
 import java.util.UUID;
 
 public class DownloadTask {
@@ -20,6 +21,7 @@ public class DownloadTask {
     private final String format;
     private final String url;
     private final boolean importRequired;
+    private final URI localOrigin;
 
     private volatile long bytesDownloaded;
     private volatile long totalBytes;
@@ -35,15 +37,20 @@ public class DownloadTask {
     }
 
     public DownloadTask(String title, String format, String url, boolean importRequired) {
-        this(UUID.randomUUID().toString(), title, format, url, importRequired);
+        this(title, format, url, importRequired, null);
+    }
+
+    public DownloadTask(String title, String format, String url, boolean importRequired, URI localOrigin) {
+        this(UUID.randomUUID().toString(), title, format, url, importRequired, localOrigin);
     }
 
     public static DownloadTask restore(UUID id, String title, String format) {
-        return new DownloadTask(id.toString(), title, format, "", true);
+        return new DownloadTask(id.toString(), title, format, "", true, null);
     }
 
-    private DownloadTask(String id, String title, String format, String url, boolean importRequired) {
+    private DownloadTask(String id, String title, String format, String url, boolean importRequired, URI localOrigin) {
         this.importRequired = importRequired;
+        this.localOrigin = localOrigin;
         this.id = id;
         this.title = (title == null || title.isBlank()) ? "Книга из сети" : title.trim();
         this.format = (format == null || format.isBlank()) ? "АВТО" : format.toUpperCase(java.util.Locale.ROOT);
@@ -57,6 +64,7 @@ public class DownloadTask {
     public String getTitle() { return title; }
     public String getFormat() { return format; }
     public String getUrl() { return url; }
+    public URI getLocalOrigin() { return localOrigin; }
 
     public long getBytesDownloaded() { return bytesDownloaded; }
     public void setBytesDownloaded(long bytesDownloaded) { this.bytesDownloaded = bytesDownloaded; }

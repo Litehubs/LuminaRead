@@ -13,6 +13,8 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
@@ -23,6 +25,47 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class CatalogTransportTest {
     @TempDir Path home;
+
+    @Test void catalogPermissionKeepsItsOrigin() throws Exception {
+        var catalogServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var otherServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var otherRequests = new AtomicInteger();
+        String catalogUrl = "http://127.0.0.1:" + catalogServer.getAddress().getPort();
+        String otherUrl = "http://127.0.0.1:" + otherServer.getAddress().getPort();
+        catalogServer.createContext("/feed", exchange -> {
+            byte[] body = """
+                    <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+                    <title>Example</title>
+                    <link rel="http://opds-spec.org/acquisition" type="text/plain" href="%s/book.txt" />
+                    </entry></feed>
+                    """.formatted(otherUrl).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, body.length);
+            try (var out = exchange.getResponseBody()) { out.write(body); }
+        });
+        catalogServer.createContext("/next", exchange -> redirect(exchange, otherUrl + "/book.txt"));
+        otherServer.createContext("/book.txt", exchange -> {
+            otherRequests.incrementAndGet();
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        catalogServer.start();
+        otherServer.start();
+        try {
+            var catalog = new OnlineCatalogService();
+            assertThrows(IllegalStateException.class, () -> catalog.fetchOpdsFeed(catalogUrl + "/feed", "Public"));
+            var item = catalog.browseCustomOpds(catalogUrl + "/feed", "").get(0);
+            assertTrue(PublicHttp.sameOrigin(URI.create(catalogUrl), item.getLocalOrigin()));
+            String bookUrl = item.getDownloadLinks().get("TXT");
+            assertEquals(otherUrl + "/book.txt", bookUrl);
+            var task = catalog.createLibraryDownload("Example", "TXT", bookUrl, item.getLocalOrigin());
+            assertThrows(IOException.class, () -> catalog.downloadBookFileWithTask(task, home, null));
+            assertThrows(IllegalStateException.class, () -> catalog.browseCustomOpds(catalogUrl + "/next", ""));
+            assertEquals(0, otherRequests.get());
+        } finally {
+            catalogServer.stop(0);
+            otherServer.stop(0);
+        }
+    }
 
     @Test void secureRedirectChainStopsBeforeAPlainHttpHop() throws Exception {
         SSLContext tls = localTls();
@@ -42,17 +85,9 @@ class CatalogTransportTest {
             exchange.sendResponseHeaders(204, -1);
             exchange.close();
         });
-        // Only the two test clients capture this trust store at construction.
-        SSLContext previous = SSLContext.getDefault();
-        OnlineCatalogService catalog;
-        BookDownloader downloads;
-        try {
-            SSLContext.setDefault(tls);
-            catalog = new OnlineCatalogService();
-            downloads = new BookDownloader();
-        } finally {
-            SSLContext.setDefault(previous);
-        }
+        var client = HttpClient.newBuilder().sslContext(tls).followRedirects(HttpClient.Redirect.NORMAL).build();
+        var catalog = new OnlineCatalogService(null, null, client);
+        var downloads = new BookDownloader(client, null);
         https.start();
         http.start();
         try {
