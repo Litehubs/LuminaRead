@@ -2,6 +2,7 @@ package com.luminaread.service.catalog;
 
 import com.luminaread.model.DownloadTask;
 import com.luminaread.parser.BookParserFactory;
+import com.luminaread.service.PublicHttp;
 import com.luminaread.util.TimedInput;
 import com.luminaread.util.Json;
 
@@ -13,6 +14,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
+import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -43,6 +45,7 @@ public class BookDownloader implements IBookDownloader {
     private static final int MAX_TITLE_FILENAME_LENGTH = 80;
 
     private final HttpClient httpClient;
+    private final PublicHttp publicHttp;
     private final Runnable updateListener;
     private final long maxDownloadBytes;
     private final long maxExpandedBytes;
@@ -68,10 +71,8 @@ public class BookDownloader implements IBookDownloader {
                           long maxExpandedBytes, Duration transferTimeout) {
         if (maxDownloadBytes <= 0 || maxExpandedBytes <= 0) throw new IllegalArgumentException("Размеры должны быть положительными");
         if (transferTimeout == null || transferTimeout.toMillis() <= 0) throw new IllegalArgumentException("Timeout must be positive");
-        this.httpClient = (httpClient != null) ? httpClient : HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
+        this.httpClient = httpClient;
+        this.publicHttp = httpClient == null ? new PublicHttp() : null;
         this.updateListener = updateListener;
         this.maxDownloadBytes = maxDownloadBytes;
         this.maxExpandedBytes = maxExpandedBytes;
@@ -105,8 +106,7 @@ public class BookDownloader implements IBookDownloader {
                     .GET()
                     .build();
 
-            HttpResponse<InputStream> response = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream in = new TimedInput(response.body(), transferTimeout)) {
+            try (var response = openDownload(req, task.getLocalOrigin(), transferTimeout)) {
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 throw new IllegalStateException("Сервер вернул код ответа HTTP " + response.statusCode()
                         + " (возможно, книга защищена авторским правом или недоступна для свободного скачивания).");
@@ -142,7 +142,7 @@ public class BookDownloader implements IBookDownloader {
                 byte[] buffer = new byte[32768];
                 long totalRead = 0;
                 int read;
-                while ((read = in.read(buffer)) != -1) {
+                while ((read = response.body().read(buffer)) != -1) {
                     if (read > maxDownloadBytes - totalRead) throw new IllegalStateException("Размер загрузки превышает допустимый предел.");
                     out.write(buffer, 0, read);
                     totalRead += read;
@@ -210,6 +210,25 @@ public class BookDownloader implements IBookDownloader {
             throw ex;
         } finally {
             if (temporaryFile != null) Files.deleteIfExists(temporaryFile);
+        }
+    }
+
+    private DownloadResponse openDownload(HttpRequest request, URI localOrigin, Duration bodyTimeout)
+            throws IOException, InterruptedException {
+        if (httpClient != null) {
+            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            return new DownloadResponse(response.statusCode(), response.uri(), response.headers(),
+                    new TimedInput(response.body(), bodyTimeout));
+        }
+        var response = publicHttp.get(request, localOrigin);
+        return new DownloadResponse(response.statusCode(), response.uri(), response.headers(),
+                new TimedInput(response.body(), bodyTimeout, response::cancel));
+    }
+
+    private record DownloadResponse(int statusCode, URI uri, HttpHeaders headers, InputStream body)
+            implements AutoCloseable {
+        @Override public void close() throws IOException {
+            body.close();
         }
     }
 
@@ -325,7 +344,10 @@ public class BookDownloader implements IBookDownloader {
     public String resolveBestArchiveOrgUrl(String originalUrl, String formatHint) {
         if (originalUrl == null) return null;
         URI uri = URI.create(originalUrl);
-        if (!"archive.org".equalsIgnoreCase(uri.getHost())) return originalUrl;
+        if (!"archive.org".equalsIgnoreCase(uri.getHost()) || uri.getRawUserInfo() != null
+                || !("https".equalsIgnoreCase(uri.getScheme()) || "http".equalsIgnoreCase(uri.getScheme()))) {
+            return originalUrl;
+        }
         String[] path = uri.getPath().split("/", 4);
         if (path.length < 3 || !"download".equals(path[1]) || !path[2].matches("[A-Za-z0-9_][A-Za-z0-9_.-]{0,199}")) {
             return originalUrl;
@@ -355,13 +377,13 @@ public class BookDownloader implements IBookDownloader {
     }
 
     private List<?> archiveFiles(String archiveId) {
+        Duration timeout = Duration.ofSeconds(10);
         try {
             HttpRequest request = HttpRequest.newBuilder(URI.create("https://archive.org/metadata/" + archiveId + "/files"))
-                    .header("User-Agent", USER_AGENT).timeout(Duration.ofSeconds(10)).GET().build();
-            var response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream input = new TimedInput(response.body(), Duration.ofSeconds(10))) {
+                    .header("User-Agent", USER_AGENT).timeout(timeout).GET().build();
+            try (var response = openDownload(request, null, timeout)) {
                 if (response.statusCode() != 200) return null;
-                byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);
+                byte[] bytes = response.body().readNBytes(2 * 1024 * 1024 + 1);
                 if (bytes.length > 2 * 1024 * 1024) return null;
                 if (Json.parse(new String(bytes, StandardCharsets.UTF_8)) instanceof Map<?, ?> metadata) {
                     if (metadata.get("files") instanceof List<?> files) return files;

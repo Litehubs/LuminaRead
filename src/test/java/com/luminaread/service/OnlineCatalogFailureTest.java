@@ -72,7 +72,8 @@ class OnlineCatalogFailureTest {
             var item = catalog.browseCustomOpds(base + "/start", "").get(0);
             String link = item.getDownloadLinks().get("TXT");
             assertEquals(base + "/books/book.txt", link);
-            var file = catalog.downloadBookFile(link, "Example", "TXT", dir, null);
+            var task = catalog.createLibraryDownload("Example", "TXT", link, item.getLocalOrigin());
+            var file = catalog.downloadBookFileWithTask(task, dir, null);
             assertEquals("A complete example book. ".repeat(4), java.nio.file.Files.readString(file.toPath()));
         } finally {
             server.stop(0);
@@ -181,7 +182,7 @@ class OnlineCatalogFailureTest {
         server.start();
         var catalog = new OnlineCatalogService();
         String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/book.txt";
-        var task = catalog.createLibraryDownload("book", "TXT", url);
+        var task = catalog.createDirectLibraryDownload("book", "TXT", url);
         var library = new LibraryStorageService(home) {
             @Override public com.luminaread.model.Book importBookFile(java.io.File file, boolean copy) throws Exception {
                 assertEquals(com.luminaread.model.DownloadTask.Status.IMPORTING, task.getStatus());
@@ -215,7 +216,7 @@ class OnlineCatalogFailureTest {
             assertTrue(afterClear.getDownloadTasks().isEmpty());
             assertTrue(task.getSavedFile().isFile(), "Clearing history must keep the downloaded book");
 
-            var success = catalog.createLibraryDownload("other book", "TXT", url);
+            var success = catalog.createDirectLibraryDownload("other book", "TXT", url);
             assertNotNull(catalog.downloadAndImportBook(success, new LibraryStorageService(home), null));
             assertEquals(com.luminaread.model.DownloadTask.Status.COMPLETED, success.getStatus());
             assertNotNull(success.getImportedBookId());

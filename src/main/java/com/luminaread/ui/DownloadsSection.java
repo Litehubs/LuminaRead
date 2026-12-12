@@ -115,7 +115,7 @@ final class DownloadsSection extends JPanel {
             return;
         }
         String name = title.getText().trim();
-        DownloadTask task = catalog.createLibraryDownload(name.isEmpty() ? "Скачанная книга" : name, "АВТО", link);
+        DownloadTask task = catalog.createDirectLibraryDownload(name.isEmpty() ? "Скачанная книга" : name, "АВТО", link);
         jobs.start(task, book -> refresh(), error -> refresh());
     }
 

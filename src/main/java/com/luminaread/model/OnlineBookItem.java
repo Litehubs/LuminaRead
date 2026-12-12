@@ -1,5 +1,6 @@
 package com.luminaread.model;
 
+import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -10,6 +11,7 @@ public class OnlineBookItem {
     private final String language;
     private final String sourceName;
     private String coverUrl;
+    private URI localOrigin;
     private final Map<String, String> downloadLinks = new LinkedHashMap<>();
 
     public OnlineBookItem(String title, String author, String summary, String language, String sourceName) {
@@ -27,6 +29,8 @@ public class OnlineBookItem {
     public String getSourceName() { return sourceName; }
     public String getCoverUrl() { return coverUrl; }
     public void setCoverUrl(String coverUrl) { this.coverUrl = coverUrl; }
+    public URI getLocalOrigin() { return localOrigin; }
+    public void setLocalOrigin(URI localOrigin) { this.localOrigin = localOrigin; }
 
     public void addDownloadLink(String formatLabel, String url) {
         if (formatLabel != null && url != null && !url.isBlank()) {

@@ -57,9 +57,10 @@ class DownloadRecoveryTest {
     public static class CrashAfterTransfer {
         public static void main(String[] args) throws Exception {
             var library = new LibraryStorageService(Path.of(args[0]));
-            var task = new DownloadTask("Book", "TXT", args[1], true);
+            var catalog = new OnlineCatalogService();
+            var task = catalog.createDirectLibraryDownload("Book", "TXT", args[1]);
             var queue = new DownloadQueue(library.getBooksDir());
-            new OnlineCatalogService().downloadBookFileWithTask(task, queue.begin(task), null);
+            catalog.downloadBookFileWithTask(task, queue.begin(task), null);
             Runtime.getRuntime().halt(73);
         }
     }

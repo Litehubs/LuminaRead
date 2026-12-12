@@ -102,7 +102,7 @@ class OnlineCatalogPanelTest {
             System.setProperty("user.home", previous);
         }
         var startDownload = OnlineCatalogPanel.class.getDeclaredMethod(
-                "downloadAndImportBook", String.class, String.class, String.class);
+                "downloadAndImportBook", DownloadTask.class);
         startDownload.setAccessible(true);
         var startSearch = OnlineCatalogPanel.class.getDeclaredMethod("startCatalogLoad", Supplier.class);
         startSearch.setAccessible(true);
@@ -133,7 +133,7 @@ class OnlineCatalogPanelTest {
 
     private static void invokeDownload(java.lang.reflect.Method action, OnlineCatalogPanel panel, String title) {
         try {
-            action.invoke(panel, "https://example.com/book.fb2", title, "FB2");
+            action.invoke(panel, new DownloadTask(title, "FB2", "https://example.com/book.fb2", true));
         } catch (ReflectiveOperationException ex) {
             throw new AssertionError(ex);
         }
